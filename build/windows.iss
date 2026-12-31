@@ -1,5 +1,9 @@
 ; The installer and the in-place updater use the same per-user executable.
 [Setup]
+#ifdef SignRelease
+SignTool=PromocodesSigner
+SignedUninstaller=yes
+#endif
 AppId=com.adambrianbright.promocodes
 AppName=Promocodes
 AppVersion={#ReleaseVersion}

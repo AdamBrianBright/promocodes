@@ -11,6 +11,8 @@ on:
     outputs:
       commit:
         value: ${{ jobs.package.outputs.commit }}
+      binaries:
+        value: ${{ jobs.package.outputs.binaries }}
 permissions:
   contents: read
 
@@ -21,6 +23,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       commit: ${{ steps.checkout.outputs.commit }}
+      binaries: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -41,9 +44,9 @@ jobs:
         with:
           version: v2.20.7
           install-only: true
-      - name: Verify Windows installers and checksums without publishing
+      - name: Rehearse Windows signing, installation and checksums with a disposable certificate
         if: inputs.tag == ''
-        run: task release:snapshot
+        run: ./build/test-windows-signing.ps1
       - run: task build:windows
         env:
           PROMOCODES_TAG: ${{ inputs.tag }}
@@ -52,6 +55,7 @@ jobs:
       - name: Exercise Windows webviews, tray, clipboard, login and notification APIs
         run: go run ./build windows-smoke
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: Promocodes-windows
           path: |
