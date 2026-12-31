@@ -46,7 +46,8 @@ function fixture() {
   return {
     games,sites,codes,page:'general',version:'0.1.0',lastScan:time(-4),
     health:{tooltip:{count:12,success:time(-4)},ennead:{count:7,success:time(-4)}},
-    settings:{minutes:60,startAtLogin:true,closeToTray:true,notifications:true,reminders:true,
+    update:{state:'up-to-date',checkedAt:time(-4)},
+    settings:{minutes:60,startAtLogin:true,closeToTray:true,notifications:true,reminders:true,checkUpdates:true,autoUpdate:false,
       games:Object.fromEntries(games.map(g => [g.id,true])), sources:{tooltip:true,ennead:true,news:true,backup:false}},
   };
 }
@@ -66,6 +67,11 @@ export const Call={ByName:async(method,...args)=>{
   }
   if(name==="SetUsed")window.model.codes.find(c=>c.id===args[0]).usedAt=args[1]?new Date().toISOString():undefined;
   if(name==="SaveSettings")window.model.settings=args[0];
+  if(name==="UpdateStatus")return {...window.model.update};
+  if(name==="CheckForUpdates"||name==="InstallUpdate"){
+    window.model.update={state:name==="CheckForUpdates"?"available":"downloading",version:"0.2.0",checkedAt:new Date().toISOString()};
+    window.dispatchEvent(new Event('update:changed'));
+  }
 }};
 `;
 
@@ -131,6 +137,13 @@ for (const engine of [chromium,webkit]) {
     await callWasMade('Refresh');
     await page.click('#settings');
     await callWasMade('OpenSettings','general');
+    assert.equal(await page.isVisible('#update-link'),false);
+    await page.evaluate(()=>{
+      window.model.update={state:'available',version:'0.2.0'};
+      window.dispatchEvent(new Event('update:changed'));
+    });
+    await page.click('#update-link');
+    await callWasMade('OpenSettings','updates');
     await page.setViewportSize({width:860,height:540});
     await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
     await page.evaluate(()=>{window.model.health.news={error:'Timed out'};window.dispatchEvent(new Event('library:changed'));});
@@ -158,6 +171,40 @@ for (const engine of [chromium,webkit]) {
     await page.waitForSelector('#alerts input');
     await fits();
     await shot('general');
+    await page.click('[data-page=updates]');
+    await page.waitForSelector('#check-updates input');
+    assert.match(await page.textContent('#update-status'),/up to date/);
+    await page.click('#update-action');
+    await callWasMade('CheckForUpdates');
+    await page.getByText('Update & restart',{exact:true}).waitFor();
+    await page.click('#releases');
+    await callWasMade('OpenReleases');
+    await shot('updates');
+    await page.click('#update-action');
+    await callWasMade('InstallUpdate','0.2.0');
+    await page.waitForSelector('#update-progress');
+    assert.equal(await page.isDisabled('#update-action'),true);
+    await page.evaluate(()=>window.dispatchEvent(new MessageEvent('wails:updater:download-progress',{data:{written:35,total:50}})));
+    assert.equal(await page.locator('#update-progress').evaluate(n=>n.value),70);
+    await page.evaluate(()=>{
+      window.model.update={state:'error',error:'The update digest did not match.'};
+      window.dispatchEvent(new Event('update:changed'));
+    });
+    await page.getByText('Try again',{exact:true}).waitFor();
+    await page.click('#update-action');
+    await page.getByText('Update & restart',{exact:true}).waitFor();
+    await page.click('#check-updates input');
+    assert.equal(await page.isDisabled('#auto-update input'),true);
+    await page.click('#check-updates input');
+    await page.click('#auto-update input');
+    await page.click('#update-action');
+    await page.waitForSelector('#error');
+    assert.match(await page.textContent('#error'),/Save or cancel/);
+    assert.equal(await page.evaluate(()=>window.calls.filter(([name])=>name==='InstallUpdate').length),1);
+    await page.setViewportSize({width:550,height:475});
+    await fits();
+    await page.setViewportSize({width:680,height:660});
+    await page.click('[data-page=general]');
     await page.click('#test');
     await callWasMade('TestNotification');
     await page.click('#alerts input');
@@ -184,10 +231,12 @@ for (const engine of [chromium,webkit]) {
     const p = await page.evaluate(()=>window.model.settings);
     assert.equal(p.minutes,90);
     assert.equal(p.notifications,false);
+    assert.equal(p.checkUpdates,true);
+    assert.equal(p.autoUpdate,true);
     assert.equal(p.games.endfield,false);
     assert.equal(p.sources.backup,true);
     assert.equal(p.sources.tooltip,false);
     assert.deepEqual(errors,[]);
-    console.log(engine.name(), 'library, archives, search, settings and layout passed');
+    console.log(engine.name(), 'library, archives, search, settings, updates and layout passed');
   } finally { await browser.close(); }
 }

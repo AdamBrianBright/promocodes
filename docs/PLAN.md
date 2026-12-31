@@ -53,7 +53,7 @@ Use [Wails v3](https://v3.wails.io/getting-started/installation/) with Go servic
 
 ## 4. Verify and deliver
 
-Use Testify for assertions and a Mockery-generated scanner to exercise the scheduler without contacting any publisher. Pin the generator in the Go module, keep the generated mock in a test-only file, and check regeneration in CI. Use the same [Taskfile](../Taskfile.yml) for local and hosted verification. Keep live requests opt-in through `task check:sources`.
+Use Testify for assertions and Mockery-generated scanner and update engine mocks to exercise background work offline. Pin the generator in the Go module, keep generated mocks in test-only files, and check regeneration in CI. Use the same [Taskfile](../Taskfile.yml) for local and hosted verification. Keep live source requests opt-in through `task check:sources`.
 
 | Gate | Acceptance criteria |
 | --- | --- |
@@ -62,7 +62,9 @@ Use Testify for assertions and a Mockery-generated scanner to exercise the sched
 | UI tests | Exercise copy, archive, undo, filters, settings, scan failures and empty states with deterministic data. Inspect the layout at default and minimum window sizes |
 | Live check | Print each source status and coverage for all twelve titles without persisting user data. Investigate every failed endpoint. Zero currently active codes is a valid result |
 | Packaging | Run formatting, unit tests, race detector and vet. Build a Windows GUI binary and a macOS bundle. Check architecture, resources and metadata. Add CI for native builds |
+| Updates | Test version and architecture selection, redirects, file size, digest mismatches, failure recovery and safe restarts. Exercise the real swap helper with a disposable app on both platforms |
+| Releases | Rehearse all three packages and verify their checksums. On a version tag, gate GoReleaser publication on the complete desktop workflow. Offer only newer stable releases to users |
 | Native acceptance | On each available OS check tray, startup opt-out, notification permission and delivery, clipboard and second launch. Document checks that still require another OS, a signed build or user interaction |
 | Handoff | Document installation, source limitations, state location, removal, development and test commands. Review the diff, commit in logical units, push to origin/main and compare the remote commit with local HEAD |
 
-If a source breaks, isolate it in Settings, keep the last successful data and add a reduced regression fixture before changing its parser. If OS registration or notification permissions fail, the list, manual scans and persisted history must continue to work. Signing, store distribution, account access, automatic redemption and cloud sync are outside this first release.
+If a source breaks, isolate it in Settings, keep the last successful data and add a reduced regression fixture before changing its parser. If OS registration or notification permissions fail, the list, manual scans and persisted history must continue to work. Publisher signing, notarization, store distribution, account access, automatic redemption and cloud sync are outside this first release.

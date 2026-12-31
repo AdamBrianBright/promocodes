@@ -1,0 +1,29 @@
+version: 2
+project_name: Promocodes
+dist: dist/goreleaser
+
+# The shared packager produces resource-bearing PE files and an ad hoc signed
+# universal .app. Use the same binaries here and in the desktop checks.
+before:
+  hooks:
+    - 'go run ./build release {{ if .IsSnapshot }}v0.0.0-snapshot{{ else }}{{ .Tag }}{{ end }}'
+builds:
+  - skip: true
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+  extra_files: &packages
+    - glob: dist/packages/Promocodes.exe
+    - glob: dist/packages/Promocodes-arm64.exe
+    - glob: dist/packages/Promocodes-macOS.zip
+
+release:
+  github:
+    owner: AdamBrianBright
+    name: promocodes
+  prerelease: auto
+  extra_files: *packages
+  header: |
+    Download **Promocodes.exe** for Windows x64, **Promocodes-arm64.exe** for Windows ARM64, or **Promocodes-macOS.zip** for Apple silicon and Intel Macs.
+    See the [installation instructions](https://github.com/AdamBrianBright/promocodes/blob/{{ .Tag }}/README.md#get-started) for platform requirements and signing details.

@@ -49,11 +49,11 @@ func run() error {
 	if version == "dev" {
 		id += ".dev"
 	}
-	d := newDesktop(assets, t, first, id)
+	d := newDesktop(assets, t, first, id, filepath.Dir(path))
 	return d.app.Run()
 }
 
-func newDesktop(assets fs.FS, t *tracker.Tracker, first bool, instanceID string) *Desktop {
+func newDesktop(assets fs.FS, t *tracker.Tracker, first bool, instanceID, profileDir string) *Desktop {
 	d := &Desktop{tracker: t, first: first}
 	d.app = application.New(application.Options{
 		Name:        "Promocodes",
@@ -66,10 +66,12 @@ func newDesktop(assets fs.FS, t *tracker.Tracker, first bool, instanceID string)
 			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) { d.showMain() },
 		},
 	})
+	resumeInTray := d.setupUpdates(profileDir)
+	d.hidden.Store((resumeInTray || slices.Contains(os.Args[1:], "--login")) && t.Settings().CloseToTray)
 	d.main = d.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "library", Title: "Promocodes", Width: 1160, Height: 790, MinWidth: 860, MinHeight: 540,
 		URL: "/", BackgroundColour: application.NewRGB(255, 255, 255),
-		Hidden:                     slices.Contains(os.Args[1:], "--login") && t.Settings().CloseToTray,
+		Hidden:                     d.hidden.Load(),
 		DefaultContextMenuDisabled: true,
 		KeyBindings: map[string]func(application.Window){
 			"CmdOrCtrl+,": func(application.Window) { d.OpenSettings("general") },
@@ -79,8 +81,11 @@ func newDesktop(assets fs.FS, t *tracker.Tracker, first bool, instanceID string)
 	d.main.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
 		if t.Settings().CloseToTray {
-			d.HideSettings()
 			d.main.Hide()
+			d.hidden.Store(true)
+			if d.updates != nil {
+				go d.updates.InTray(d.app.Context())
+			}
 		} else {
 			d.app.Quit()
 		}
@@ -88,6 +93,9 @@ func newDesktop(assets fs.FS, t *tracker.Tracker, first bool, instanceID string)
 	d.app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { d.showMain() })
 	d.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go t.Run(d.app.Context(), d.changed, d.send)
+		if d.updates != nil {
+			go d.updates.Run(d.app.Context())
+		}
 	})
 	d.setupTray()
 	return d
@@ -99,6 +107,7 @@ func (d *Desktop) setupTray() {
 	menu.Add("Show Promocodes").OnClick(func(*application.Context) { d.showMain() })
 	menu.Add("Check now").OnClick(func(*application.Context) { d.Refresh() })
 	menu.Add("Settings…").OnClick(func(*application.Context) { d.OpenSettings("general") })
+	menu.Add("App updates…").OnClick(func(*application.Context) { d.OpenSettings("updates") })
 	menu.AddSeparator()
 	menu.Add("Quit Promocodes").OnClick(func(*application.Context) { d.app.Quit() })
 	tray.SetMenu(menu)
@@ -114,6 +123,7 @@ func (d *Desktop) setupTray() {
 
 func (d *Desktop) showMain() {
 	if d.main != nil {
+		d.hidden.Store(false)
 		show(d.main)
 	}
 }
@@ -125,6 +135,7 @@ func show(w application.Window) {
 }
 
 func (d *Desktop) OpenSettings(page string) {
+	d.settingsOpen.Store(true)
 	d.windowMu.Lock()
 	defer d.windowMu.Unlock()
 	d.page = page
@@ -148,6 +159,10 @@ func (d *Desktop) HideSettings() {
 	defer d.windowMu.Unlock()
 	if d.settings != nil {
 		d.settings.Hide()
+	}
+	d.settingsOpen.Store(false)
+	if d.updates != nil && d.hidden.Load() {
+		go d.updates.InTray(d.app.Context())
 	}
 }
 

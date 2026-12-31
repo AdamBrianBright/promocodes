@@ -11,13 +11,19 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
+	"github.com/AdamBrianBright/promocodes/internal/release"
 	"github.com/tc-hib/winres"
 	"github.com/tc-hib/winres/version"
 )
 
-const release = "0.1.0"
 const icon = "cmd/promocodes/icon.png"
+
+type builder struct {
+	version string
+	dir     string
+}
 
 func main() {
 	if err := build(os.Args[1:]); err != nil {
@@ -26,19 +32,44 @@ func main() {
 }
 
 func build(args []string) error {
-	if err := os.MkdirAll("dist", 0755); err != nil {
+	b := builder{version: "0.1.0", dir: "dist"}
+	tag := os.Getenv("PROMOCODES_TAG")
+	if len(args) == 2 && args[0] == "release" {
+		tag, b.dir = args[1], "dist/packages"
+	} else if len(args) != 1 || args[0] == "release" {
+		return fmt.Errorf("usage: go run ./build windows | windows-arm64 | macos | release <tag>")
+	}
+	if tag != "" || args[0] == "release" {
+		v, err := release.Version(tag)
+		if err != nil {
+			return err
+		}
+		b.version = v
+	}
+	if err := os.MkdirAll(b.dir, 0755); err != nil {
 		return err
 	}
-	switch {
-	case len(args) == 1 && args[0] == "windows":
-		return windows("amd64", winres.ArchAMD64, "dist/Promocodes.exe")
-	case len(args) == 1 && args[0] == "windows-arm64":
-		return windows("arm64", winres.ArchARM64, "dist/Promocodes-arm64.exe")
-	case len(args) == 1 && args[0] == "windows-smoke":
+	switch args[0] {
+	case "release":
+		if runtime.GOOS != "darwin" {
+			return fmt.Errorf("release packaging requires macOS")
+		}
+		if err := b.windows("amd64", winres.ArchAMD64, release.WindowsAMD64); err != nil {
+			return err
+		}
+		if err := b.windows("arm64", winres.ArchARM64, release.WindowsARM64); err != nil {
+			return err
+		}
+		return b.macOS()
+	case "windows":
+		return b.windows("amd64", winres.ArchAMD64, release.WindowsAMD64)
+	case "windows-arm64":
+		return b.windows("arm64", winres.ArchARM64, release.WindowsARM64)
+	case "windows-smoke":
 		// Run the native integration test with the release icon and manifest.
-		return windows("amd64", winres.ArchAMD64, "")
-	case len(args) == 1 && args[0] == "macos":
-		return macOS()
+		return b.windows("amd64", winres.ArchAMD64, "")
+	case "macos":
+		return b.macOS()
 	default:
 		return fmt.Errorf("usage: go run ./build windows | windows-arm64 | macos")
 	}
@@ -54,8 +85,8 @@ func run(env []string, name string, args ...string) error {
 	return nil
 }
 
-func compile(target, arch, dest string) error {
-	flags := "-s -w -X main.version=" + release
+func (b builder) compile(target, arch, dest string) error {
+	flags := "-s -w -X main.version=" + b.version
 	env := []string{"GOOS=" + target, "GOARCH=" + arch}
 	if target == "windows" {
 		flags += " -H windowsgui"
@@ -66,7 +97,7 @@ func compile(target, arch, dest string) error {
 	return run(env, "go", "build", "-trimpath", "-tags", "production", "-ldflags", flags, "-o", dest, "./cmd/promocodes")
 }
 
-func windows(arch string, object winres.Arch, dest string) error {
+func (b builder) windows(arch string, object winres.Arch, dest string) error {
 	f, err := os.Open(icon)
 	if err != nil {
 		return err
@@ -91,14 +122,15 @@ func windows(arch string, object winres.Arch, dest string) error {
 	})
 	var info version.Info
 	for field, value := range map[string]string{
-		"ProductName": "Promocodes", "FileDescription": "Promocodes", "OriginalFilename": "Promocodes.exe",
+		"ProductName": "Promocodes", "FileDescription": "Promocodes", "OriginalFilename": dest,
 	} {
 		if err := info.Set(0x409, field, value); err != nil {
 			return err
 		}
 	}
-	info.SetFileVersion(release)
-	info.SetProductVersion(release)
+	info.SetFileVersion(b.version)
+	info.SetProductVersion(b.version)
+	info.Flags.Prerelease = strings.Contains(b.version, "-")
 	rs.SetVersionInfo(info)
 	path := "cmd/promocodes/promocodes_windows_" + arch + ".syso"
 	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
@@ -117,13 +149,14 @@ func windows(arch string, object winres.Arch, dest string) error {
 	if dest == "" {
 		return run(nil, "go", "run", "-tags", "production,nativesmoke", "./cmd/promocodes", "--windows-ci")
 	}
-	if err := compile("windows", arch, dest); err != nil {
+	dest = filepath.Join(b.dir, dest)
+	if err := b.compile("windows", arch, dest); err != nil {
 		return err
 	}
-	return verifyWindows(arch, dest)
+	return verifyWindows(arch, dest, b.version)
 }
 
-func verifyWindows(arch, path string) error {
+func verifyWindows(arch, path, expectedVersion string) error {
 	exe, err := pe.Open(path)
 	if err != nil {
 		return err
@@ -146,10 +179,19 @@ func verifyWindows(arch, path string) error {
 		return err
 	}
 	manifest := rs.Get(winres.RT_MANIFEST, winres.ID(1), winres.LCIDDefault)
-	if !bytes.Contains(bytes.ToLower(manifest), []byte("permonitorv2")) || len(rs.Get(winres.RT_VERSION, winres.ID(1), 0x409)) == 0 {
-		return fmt.Errorf("missing DPI or version resource in %s", path)
+	if !bytes.Contains(bytes.ToLower(manifest), []byte("permonitorv2")) {
+		return fmt.Errorf("missing DPI manifest in %s", path)
 	}
-	fmt.Println("Verified", path)
+	vi, err := version.FromBytes(rs.Get(winres.RT_VERSION, winres.ID(1), version.LangDefault))
+	if err != nil {
+		return fmt.Errorf("reading version resource in %s: %w", path, err)
+	}
+	fields := vi.Table().GetMainTranslation()
+	if fields[version.FileVersion] != expectedVersion || fields[version.ProductVersion] != expectedVersion ||
+		fields[version.OriginalFilename] != filepath.Base(path) || vi.Flags.Prerelease != strings.Contains(expectedVersion, "-") {
+		return fmt.Errorf("unexpected version resource in %s, expected %s", path, expectedVersion)
+	}
+	fmt.Println("Verified", path, expectedVersion)
 	return nil
 }
 
@@ -170,7 +212,7 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
 </dict></plist>
 `
 
-func macOS() error {
+func (b builder) macOS() error {
 	if runtime.GOOS != "darwin" {
 		return fmt.Errorf("the macOS build requires Xcode Command Line Tools on macOS")
 	}
@@ -179,8 +221,8 @@ func macOS() error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	const app = "dist/Promocodes.app"
-	const contents = app + "/Contents"
+	app := filepath.Join(b.dir, "Promocodes.app")
+	contents := app + "/Contents"
 	iconset := filepath.Join(tmp, "Promocodes.iconset")
 	for _, dir := range []string{contents + "/MacOS", contents + "/Resources", iconset} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -190,7 +232,7 @@ func macOS() error {
 	var slices []string
 	for _, arch := range []string{"arm64", "amd64"} {
 		file := filepath.Join(tmp, arch)
-		if err := compile("darwin", arch, file); err != nil {
+		if err := b.compile("darwin", arch, file); err != nil {
 			return err
 		}
 		slices = append(slices, file)
@@ -198,7 +240,13 @@ func macOS() error {
 	if err := run(nil, "lipo", "-create", slices[0], slices[1], "-output", contents+"/MacOS/Promocodes"); err != nil {
 		return err
 	}
-	if err := os.WriteFile(contents+"/Info.plist", []byte(fmt.Sprintf(plist, release)), 0644); err != nil {
+	for _, arch := range []string{"arm64", "x86_64"} {
+		if err := run(nil, "lipo", contents+"/MacOS/Promocodes", "-verify_arch", arch); err != nil {
+			return err
+		}
+	}
+	numeric, _, _ := strings.Cut(b.version, "-")
+	if err := os.WriteFile(contents+"/Info.plist", []byte(fmt.Sprintf(plist, numeric)), 0644); err != nil {
 		return err
 	}
 	for _, size := range []int{16, 32, 128, 256, 512} {
@@ -222,5 +270,13 @@ func macOS() error {
 	if err := run(nil, "codesign", "--verify", "--strict", app); err != nil {
 		return err
 	}
-	return run(nil, "ditto", "-c", "-k", "--keepParent", app, "dist/Promocodes-macOS.zip")
+	archive := filepath.Join(b.dir, release.MacOS)
+	if err := run(nil, "ditto", "-c", "-k", "--norsrc", "--keepParent", app, archive); err != nil {
+		return err
+	}
+	if err := run(nil, "unzip", "-tq", archive); err != nil {
+		return err
+	}
+	fmt.Println("Verified", archive, b.version)
+	return nil
 }

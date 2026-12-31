@@ -14,6 +14,7 @@ export function el(tag, cls, text) {
 }
 
 const paths = {
+  download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
   grid: 'M3 4a1 1 0 0 1 1-1h5v6H3z M15 3h5a1 1 0 0 1 1 1v5h-6z M3 15h6v6H4a1 1 0 0 1-1-1z M15 15h6v5a1 1 0 0 1-1 1h-5z',
   search: 'M18 10.5A7.5 7.5 0 1 1 3 10.5a7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5',
   sliders: 'M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm7 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z',

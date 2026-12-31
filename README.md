@@ -8,7 +8,7 @@ A local desktop tracker for game redemption codes on Windows and macOS. Promocod
 
 ## Get started
 
-Download the artifact for your platform from a successful [Desktop build](https://github.com/AdamBrianBright/promocodes/actions/workflows/desktop.yml) or [build locally](#build-locally). Extract the download and put the app in its permanent location before launching.
+Choose your download from [GitHub Releases](https://github.com/AdamBrianBright/promocodes/releases). Before the first release you can use the artifacts from a successful [Desktop build](https://github.com/AdamBrianBright/promocodes/actions/workflows/desktop.yml) or [build locally](#build-locally). Put the app in its permanent location before launching. In-place updates need write access to the folder containing the executable or app bundle.
 
 - **Windows** — Run `Promocodes.exe` on x64 or `Promocodes-arm64.exe` on ARM64. The app uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
 - **macOS 13 or later** — Unzip `Promocodes-macOS.zip` and move `Promocodes.app` to Applications. The universal build supports Apple silicon and Intel.
@@ -25,6 +25,14 @@ On first launch the packaged app enables startup at login, checks for codes and 
 - **Refresh** checks enabled sources now. Click the check status to inspect failures. **Settings → Games** pauses a game's checks and hides its records. **Settings → Sources** controls each endpoint separately. Disabling a source preserves history. The extra lists are optional because they can include older codes.
 - Closing the main window keeps checking in the system tray or menu bar by default. Use the tray menu to reopen, check now, adjust settings or quit. On Windows, right-click the icon for the menu. A second launch focuses the existing instance.
 
+## App updates
+
+Packaged builds check this repository's [latest stable release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) at launch and every 24 hours. An **Update available** button appears in the library. Open **Settings → Updates** or **App updates…** from the tray to check manually, review releases or choose **Update & restart**. Save or cancel any pending settings changes before restarting. Used codes, history and preferences stay in your profile.
+
+**Install updates in the background** is off by default. Enabling it requires automatic checks and **Keep running when closed**. Promocodes installs only when the library and settings are both hidden. Reopening a window during the download pauses the restart. After an automatic update Promocodes returns to the tray or menu bar. Turning automatic checks off still allows manual updates.
+
+The app accepts a newer stable version with the expected filename for this machine. It downloads over HTTPS and verifies the file size and [SHA-256 digest from GitHub](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) before staging. This relies on the security of the GitHub repository and release metadata. There is no separate publisher signature. A failed check or verification leaves the current installation in place. If the folder is read-only, quit the app and install the new download manually. A manual update is also necessary for builds that predate the updater.
+
 ## Games and sources
 
 Honkai Impact 3rd · Honkai: Star Rail · Genshin Impact · Zenless Zone Zero · Arknights: Endfield · Neverness to Everness · Girls' Frontline 2: Exilium · Silver Palace · Wuthering Waves · Blue Archive · Reverse: 1999 · Idle Obelisk Miner
@@ -35,7 +43,7 @@ The [plan and source matrix](docs/PLAN.md) explains the selection and verificati
 
 ## Local data and removal
 
-Settings and the library live in a per-user JSON file. The app sends HTTPS requests directly to the configured publishers. No account, telemetry server, browser extension or background service is required.
+Settings and the library live in a per-user JSON file. The app sends HTTPS requests directly to the configured publishers and contacts GitHub for app updates. No account, telemetry server, browser extension or background service is required.
 
 | Platform | File |
 | --- | --- |
@@ -66,20 +74,40 @@ go run ./build windows-arm64
 
 On macOS with Xcode Command Line Tools, build the universal bundle and ZIP with `go run ./build macos`. All outputs are in `dist/`. Packaging verifies the Windows GUI subsystem, architecture, resources and macOS signature. The original icon sources are [mark.svg](cmd/promocodes/ui/mark.svg) and [tray.svg](build/tray.svg).
 
-Run `task dev` or `go run ./cmd/promocodes` for development with a separate **Promocodes Dev** profile. Development builds skip login registration and system notification registration. Use a packaged build to test those integrations.
+Run `task dev` or `go run ./cmd/promocodes` for development with a separate **Promocodes Dev** profile. Development builds skip login registration, system notification registration and in-place updates. Use a packaged build to test those integrations.
+
+## Publishing a release
+
+The [Release workflow](.github/workflows/release.yml) runs on pushed version tags like `v1.2.3` or `v1.2.3-rc.1`. Each numeric component must be in the range 0–65535 for Windows version resources. Use canonical semantic versions with three numeric components and no build metadata. Prerelease tags publish a GitHub prerelease and are excluded from in-app updates.
+
+1. Run `task verify:all` on a desktop. On a Mac with [GoReleaser](https://goreleaser.com/install/) v2.20.7 installed, run `task release:snapshot` for a local rehearsal with publishing disabled. This builds all three packages under `dist/packages/` and verifies `dist/goreleaser/checksums.txt`.
+2. Push the reviewed commit and wait for the Desktop checks. Create and push a new version tag on that commit. For example, the following commands publish version 1.2.3.
+
+   ```sh
+   git tag -a v1.2.3 -m "Promocodes 1.2.3"
+   git push origin v1.2.3
+   ```
+
+3. The workflow reuses the Windows, macOS and browser checks at the tag. A macOS job then runs [GoReleaser](.goreleaser.yml) with the shared [packager](build/main.go). It publishes both Windows executables, the universal macOS ZIP, release notes and `checksums.txt`. Only the publish job requests `contents: write` with the built-in `GITHUB_TOKEN`.
+4. Verify the downloads on the release page. On macOS, download all three files and the checksum list into one directory and run `shasum -a 256 -c checksums.txt`. On Windows, compare the result of `Get-FileHash .\Promocodes.exe -Algorithm SHA256` with the corresponding entry.
+
+Branch and pull request builds only upload CI artifacts. To build for a specific version locally, set `PROMOCODES_TAG` to a valid tag before running `task build`.
 
 ## Tests and verification
 
-The Go tests use [Testify](https://github.com/stretchr/testify) assertions and a [Mockery](https://github.com/vektra/mockery) mock for the scanner. Mockery is pinned as a Go tool. After changing `tracker.Scanner`, run `task mocks` (or `go tool mockery`) and commit the regenerated [test file](internal/tracker/mock_scanner_test.go) with the interface. The [configuration](.mockery.yml) keeps generated code out of the application binaries.
+The Go tests use [Testify](https://github.com/stretchr/testify) assertions and [Mockery](https://github.com/vektra/mockery) mocks for the scanner and updater. Mockery is pinned as a Go tool. After changing `tracker.Scanner` or `update.Engine`, run `task mocks` (or `go tool mockery`) and commit the regenerated test files with the interface. The [configuration](.mockery.yml) keeps generated code out of the application binaries.
 
 | Command | What it checks |
 | --- | --- |
 | `task test` | Offline Go tests |
-| `task test:race -- -count=3` | Repeat source and tracker tests under the race detector |
+| `task test:race -- -count=3` | Repeat source, tracker and updater tests under the race detector |
 | `task verify` | Module checks, mock regeneration, Go formatting, vet and offline tests |
 | `task setup:ui` | Install the optional Playwright browsers with Bun |
 | `task test:ui` | UI flows, offline expiry and layout in Chromium and WebKit |
 | `task test:native` | Real windows and single-instance behavior with an isolated profile |
+| `task test:update` | Verify, swap and relaunch a disposable app on Windows or macOS with an offline release fixture |
+| `task release:check` | Check GoReleaser configuration |
+| `task release:snapshot` | Build and verify Windows and macOS release packages locally on a Mac |
 | `task verify:all` | All offline checks, including races and both desktop and browser tests |
 | `task check:sources -- -details` | Live source coverage and reported rewards and deadlines |
 

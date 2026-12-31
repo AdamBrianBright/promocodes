@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -17,7 +18,9 @@ import (
 
 	"github.com/AdamBrianBright/promocodes/internal/source"
 	"github.com/AdamBrianBright/promocodes/internal/tracker"
+	"github.com/AdamBrianBright/promocodes/internal/update"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 // Run on the main thread in an interactive desktop session. Probe the actual
@@ -71,14 +74,19 @@ func main() {
 		files[name] = &fstest.MapFile{Data: data}
 	}
 	instanceID := fmt.Sprintf("promocodes-smoke-%d", os.Getpid())
-	d := newDesktop(files, t, windowsCI, instanceID)
+	d := newDesktop(files, t, windowsCI, instanceID, dir)
+	// Drive the actual Go/webview update bridge without contacting GitHub
+	// or restarting the native window test.
+	d.updates = update.New(fixtureUpdater{}, filepath.Join(dir, "restart.json"),
+		func() update.Policy { return update.Policy{} },
+		func() { d.app.Event.Emit("update:changed") })
 	d.app.Event.On("probe", func(e *application.CustomEvent) {
 		log.Print("Webview: ", e.Data)
 		if e.Data != "saved" {
 			return
 		}
 		go func() {
-			if t.Settings().Minutes != 45 || len(t.Snapshot().Codes) != 1 || t.Snapshot().Codes[0].UsedAt.IsZero() {
+			if t.Settings().Minutes != 45 || !t.Settings().AutoUpdate || len(t.Snapshot().Codes) != 1 || t.Snapshot().Codes[0].UsedAt.IsZero() {
 				log.Fatal("webview edits did not persist")
 			}
 			if windowsCI {
@@ -101,7 +109,7 @@ func main() {
 				log.Fatalf("second launch: %v: %s", err, out)
 			}
 			waitUntil(func() bool { return windowVisible(d.main) })
-			log.Print("PASS: native library, used status, settings, close to tray and single-instance reopen")
+			log.Print("PASS: native library, used status, settings, update controls, close to tray and single-instance reopen")
 			p := t.Settings()
 			p.CloseToTray = false
 			if err := d.SaveSettings(p); err != nil {
@@ -157,6 +165,20 @@ func (fixtureScanner) Scan(context.Context, []source.Site, map[string]source.Cac
 	return []source.Result{{Site: source.Sites[0], Items: []source.Listing{{Game: "genshin", Code: "SMOKE01"}}}}
 }
 
+type fixtureUpdater struct{}
+
+func (fixtureUpdater) Check(context.Context) (*updater.Release, error) {
+	return &updater.Release{Version: "1.2.3"}, nil
+}
+
+func (fixtureUpdater) DownloadAndInstall(context.Context) error {
+	return errors.New("fixture verification failure")
+}
+
+func (fixtureUpdater) Restart(context.Context) error {
+	panic("a failed verification must not restart the app")
+}
+
 const libraryProbe = `
 import {Events} from '/wails/runtime.js';
 Events.Emit('probe','library loaded');
@@ -176,9 +198,30 @@ const check=setInterval(()=>{
 const settingsProbe = `
 import {Events} from '/wails/runtime.js';
 Events.Emit('probe','settings loaded');
+let phase=0;
 const check=setInterval(async ()=>{
   if (document.querySelector('#save').disabled) return;
+  const action=document.querySelector('#update-action');
+  if(phase===0){
+    document.querySelector('[data-page=updates]').click();
+    phase++;
+    return;
+  }
+  if(phase===1 && !action.disabled && action.textContent==='Check now'){
+    phase++;
+    action.click();
+    return;
+  }
+  if(phase===2 && !action.disabled && action.textContent==='Update & restart'){
+    phase++;
+    action.click();
+    return;
+  }
+  if(phase!==3 || !document.querySelector('#update-status').textContent.includes('fixture verification failure'))return;
   clearInterval(check);
+  Events.Emit('probe','update check, version confirmation and rejected download');
+  document.querySelector('#auto-update input').click();
+  document.querySelector('[data-page=general]').click();
   document.querySelector('#minutes').value='45';
   await save();
   Events.Emit('probe','saved');

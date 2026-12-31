@@ -278,6 +278,25 @@ function render() {
 }
 
 const openSettings = page => call('OpenSettings',page).catch(report);
+let updateRequest = 0;
+async function updateLink() {
+  const request = ++updateRequest;
+  try {
+    const s = await call('UpdateStatus');
+    if (request !== updateRequest) return;
+    const label = {
+      available: 'Update available', downloading: 'Downloading update…',
+      ready: 'Restart to update', restarting: 'Restarting…',
+      error: s.version ? 'Update failed' : '',
+    }[s.state];
+    $('#update-link').hidden = !label;
+    $('#update-link span').textContent = label || '';
+  } catch (err) { report(err); }
+}
+$('#update-link').onclick = () => openSettings('updates');
+on('update:changed',updateLink);
+window.addEventListener('focus',updateLink);
+updateLink();
 $('#all').onclick = () => selectGame('');
 $('#edit').onclick = () => openSettings('games');
 $('#settings').onclick = () => openSettings('general');

@@ -231,6 +231,28 @@ func TestFailedWriteDoesNotPublish(t *testing.T) {
 	assert.Contains(t, snap.Error, "Could not save your library")
 }
 
+func TestUpdatePreferencesOnUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.json")
+	legacy := `{"version":1,"health":{},"records":{},"settings":{"minutes":90,"games":{"genshin":false},"sources":{}}}`
+	require.NoError(t, os.WriteFile(path, []byte(legacy), 0600))
+	tr, first, err := Open(path, nil)
+	require.NoError(t, err)
+	assert.False(t, first)
+	p := tr.Settings()
+	assert.True(t, p.CheckUpdates)
+	assert.False(t, p.AutoUpdate)
+	assert.Equal(t, 90, p.Minutes)
+	assert.False(t, p.Games["genshin"])
+
+	for _, enabled := range []bool{false, true} {
+		p.CheckUpdates, p.AutoUpdate = enabled, enabled
+		require.NoError(t, tr.Configure(p))
+		tr, _, err = Open(path, nil)
+		require.NoError(t, err)
+		assert.Equal(t, p, tr.Settings())
+	}
+}
+
 func TestIncompleteFileAndNewSources(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	for _, raw := range []string{`{"version":1}`, `{"version":1,"health":{},"records":{}}`} {

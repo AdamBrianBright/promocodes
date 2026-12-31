@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AdamBrianBright/promocodes/internal/source"
 	"github.com/AdamBrianBright/promocodes/internal/tracker"
+	"github.com/AdamBrianBright/promocodes/internal/update"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
@@ -19,6 +21,10 @@ type Desktop struct {
 	app           *application.App
 	tracker       *tracker.Tracker
 	main          *application.WebviewWindow
+	updates       *update.Manager
+	updateInitErr error
+	hidden        atomic.Bool
+	settingsOpen  atomic.Bool
 	windowMu      sync.Mutex
 	settings      *application.WebviewWindow
 	page          string
@@ -127,6 +133,9 @@ func (d *Desktop) SaveSettings(p tracker.Settings) error {
 	}
 	if toggle {
 		d.startupError = ""
+	}
+	if d.updates != nil && p.CheckUpdates && !old.CheckUpdates {
+		go d.updates.Check(d.app.Context(), false)
 	}
 	d.changed()
 	return nil

@@ -24,10 +24,12 @@ type Settings struct {
 	CloseToTray   bool            `json:"closeToTray"`
 	Notifications bool            `json:"notifications"`
 	Reminders     bool            `json:"reminders"`
+	CheckUpdates  bool            `json:"checkUpdates"`
+	AutoUpdate    bool            `json:"autoUpdate"`
 }
 
 func Defaults() Settings {
-	s := Settings{Games: map[string]bool{}, Sources: map[string]bool{}, Minutes: 60, StartAtLogin: true, CloseToTray: true, Notifications: true, Reminders: true}
+	s := Settings{Games: map[string]bool{}, Sources: map[string]bool{}, Minutes: 60, StartAtLogin: true, CloseToTray: true, Notifications: true, Reminders: true, CheckUpdates: true}
 	for _, g := range source.Games {
 		s.Games[g.ID] = true
 	}
@@ -141,7 +143,9 @@ func load(path string) (state, bool, error) {
 	if err != nil {
 		return state{}, false, err
 	}
-	var s state
+	// Older libraries predate the two update settings. Check for new
+	// versions, but never opt an existing installation into auto-restart.
+	s := state{Settings: Settings{CheckUpdates: true}}
 	if err = json.Unmarshal(data, &s); err != nil {
 		return state{}, false, fmt.Errorf("read saved data: %w", err)
 	}

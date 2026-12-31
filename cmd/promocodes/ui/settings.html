@@ -15,6 +15,7 @@
       <button data-page="general" aria-pressed="true"><i data-icon="sliders"></i>General</button>
       <button data-page="games"><i data-icon="games"></i>Games</button>
       <button data-page="sources"><i data-icon="rss"></i>Sources</button>
+      <button data-page="updates"><i data-icon="download"></i>Updates</button>
     </div>
   </header>
   <div id="error" class="warning" role="alert" hidden></div>
@@ -35,6 +36,26 @@
     </section>
     <section id="games" hidden></section>
     <section id="sources" hidden></section>
+    <section id="updates" hidden>
+      <div class="section-title">App version</div>
+      <div class="update-card">
+        <img src="mark.svg" alt="" width="42" height="42">
+        <div class="update-info" role="status">
+          <strong id="update-title">Promocodes</strong>
+          <span id="update-status" class="secondary"></span>
+          <progress id="update-progress" max="100" hidden aria-label="Download progress"></progress>
+        </div>
+        <button id="update-action" class="primary" disabled>Check now</button>
+      </div>
+      <div class="update-meta">
+        <span id="update-time" class="secondary"></span>
+        <button id="releases" class="link">View releases <i data-icon="external"></i></button>
+      </div>
+      <div class="section-title">Update preferences</div>
+      <div id="check-updates"></div>
+      <div id="auto-update"></div>
+      <p class="source-note">Updates come from GitHub Releases. Promocodes verifies the download before restarting and keeps your codes and settings.</p>
+    </section>
   </main>
   <footer>
     <span id="version"></span>

@@ -1,15 +1,16 @@
 import {call, on, $, $$, el, icon, glyph, button, timestamp, toast, report} from './shared.js';
 
-let data, prefs, page, loading = 0;
+let data, prefs, page, savedPrefs, loading = 0, updateRequest = 0;
 const close = () => call('HideSettings').catch(report);
 
 function navigate(target) {
-  page = ['general','games','sources'].includes(target) ? target : 'general';
+  page = ['general','games','sources','updates'].includes(target) ? target : 'general';
   for (const b of $$('[data-page]')) b.setAttribute('aria-pressed', b.dataset.page === page);
   for (const section of $$('section')) section.hidden = section.id !== page;
   $('main').scrollTop = 0;
   if (page === 'games' && data) drawGames();
   if (page === 'sources' && data) drawSources();
+  if (page === 'updates' && data) drawUpdates();
 }
 
 function option(key, target, title, caption, badge, onChange) {
@@ -50,6 +51,71 @@ function syncReminders() {
   $('#reminders input').disabled = !prefs.notifications;
   $('#test').disabled = !prefs.notifications;
 }
+
+async function drawUpdates() {
+  const request = ++updateRequest;
+  try {
+    const s = await call('UpdateStatus');
+    if (request !== updateRequest || page !== 'updates') return;
+    const unavailable = s.state === 'unconfigured';
+    const install = s.state === 'available' || s.state === 'ready';
+    const busy = ['checking','downloading','restarting'].includes(s.state);
+    const progress = $('#update-progress');
+    progress.hidden = s.state !== 'downloading';
+    if (progress.hidden) progress.removeAttribute('value');
+    $('#update-title').textContent = 'Promocodes · ' + data.version;
+    $('#update-status').classList.toggle('problem', !!s.error);
+    $('#update-status').textContent = s.error || ({
+      unconfigured:'Updates are available in packaged builds.',
+      idle:'Check for a newer stable release.',
+      checking:'Looking for updates…',
+      'up-to-date':'You’re up to date.',
+      available:'Version ' + s.version + ' is available.',
+      downloading:'Downloading and verifying ' + s.version + '…',
+      ready:'Version ' + s.version + ' is ready to install.',
+      restarting:'Restarting Promocodes…',
+    }[s.state] || '');
+    $('#update-time').textContent = s.checkedAt ? 'Last check ' + timestamp(s.checkedAt) : '';
+    const action = $('#update-action');
+    action.textContent = install ? (s.state === 'ready' ? 'Restart to update' : 'Update & restart') :
+      busy ? (s.state === 'checking' ? 'Checking…' : 'Updating…') : s.state === 'error' ? 'Try again' : 'Check now';
+    action.disabled = unavailable || busy;
+    action.onclick = async () => {
+      if (install && (JSON.stringify(prefs) !== savedPrefs || $('#minutes').valueAsNumber !== prefs.minutes)) {
+        failure('Save or cancel your changes before restarting.');
+        return;
+      }
+      action.disabled = true;
+      $('#error').hidden = true;
+      try {
+        if (install) await call('InstallUpdate',s.version);
+        else await call('CheckForUpdates');
+      } catch (err) { failure(err); action.disabled = false; }
+    };
+
+    function syncAuto() {
+      const auto = $('#auto-update input');
+      auto.disabled = unavailable || !prefs.checkUpdates || !prefs.closeToTray;
+      auto.checked = !auto.disabled && prefs.autoUpdate;
+      $('#auto-update small').textContent = auto.disabled && !unavailable ?
+        'Enable update checks and Keep running when closed to use this option.' :
+        'Download and restart automatically when both windows are closed to the tray or menu bar.';
+    }
+    $('#check-updates').replaceChildren(option('checkUpdates',prefs,'Check for updates automatically',
+      'Check for stable releases at launch and every 24 hours.',icon('refresh'),syncAuto));
+    $('#check-updates input').disabled = unavailable;
+    $('#auto-update').replaceChildren(option('autoUpdate',prefs,'Install updates in the background',
+      'Install in the background.',icon('download')));
+    syncAuto();
+  } catch (err) { failure(err); }
+}
+
+$('#releases').onclick = () => call('OpenReleases').catch(failure);
+on('update:changed', () => { if (page === 'updates') drawUpdates(); });
+on('wails:updater:download-progress', event => {
+  const p = event.data;
+  if (p?.total > 0) $('#update-progress').value = 100 * p.written / p.total;
+});
 
 function bulk(id, entries, redraw) {
   const header = el('div','bulk');
@@ -123,6 +189,7 @@ async function start() {
     if (id !== loading) return;
     data = next;
     prefs = data.settings;
+    savedPrefs = JSON.stringify(prefs);
     $('#error').hidden = true;
     $('#version').textContent = 'Promocodes · ' + data.version;
     general();

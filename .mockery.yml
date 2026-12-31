@@ -8,3 +8,8 @@ packages:
   github.com/AdamBrianBright/promocodes/internal/tracker:
     interfaces:
       Scanner:
+  github.com/AdamBrianBright/promocodes/internal/update:
+    config:
+      filename: mock_engine_test.go
+    interfaces:
+      Engine:

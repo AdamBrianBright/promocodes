@@ -36,9 +36,9 @@ tasks:
   mocks:check:
     desc: Regenerate mocks and check for unstaged changes
     cmds:
-      - git ls-files --error-unmatch -- internal/tracker/mock_scanner_test.go
+      - git ls-files --error-unmatch -- internal/tracker/mock_scanner_test.go internal/update/mock_engine_test.go
       - task: mocks
-      - git diff --exit-code -- internal/tracker/mock_scanner_test.go
+      - git diff --exit-code -- internal/tracker/mock_scanner_test.go internal/update/mock_engine_test.go
 
   fmt:
     desc: Format Go files
@@ -68,7 +68,7 @@ tasks:
       - go test {{.CLI_ARGS}} ./...
 
   test:race:
-    desc: Check the scanner and tracker for data races
+    desc: Check the scanner, tracker and updater for data races
     cmds:
       - go test -race {{.CLI_ARGS}} ./internal/...
 
@@ -82,6 +82,12 @@ tasks:
     desc: Open real windows using a temporary profile and test single-instance behavior
     cmds:
       - '{{.DESKTOP_GO}} run -tags production,nativesmoke ./cmd/promocodes'
+
+  test:update:
+    desc: Install and relaunch a disposable app using the platform update helper
+    platforms: [darwin, windows]
+    cmds:
+      - go test -tags updatesmoke -count=1 -run '^TestUpdateSwap$' -v -timeout=120s ./internal/update
 
   check:sources:
     desc: Check all public endpoints live without changing the saved library
@@ -105,6 +111,7 @@ tasks:
       - task: test:race
       - task: test:ui
       - task: test:native
+      - task: test:update
 
   build:
     desc: Build for this desktop platform (Windows by default outside macOS)
@@ -127,3 +134,15 @@ tasks:
     cmds:
       - task: build:windows
       - task: build:macos
+
+  release:check:
+    desc: Validate the GoReleaser configuration
+    cmds:
+      - goreleaser check
+
+  release:snapshot:
+    desc: Rehearse release packaging on a Mac without publishing
+    cmds:
+      - task: release:check
+      - goreleaser release --snapshot --clean
+      - cd dist/packages && shasum -a 256 -c ../goreleaser/checksums.txt
