@@ -44,6 +44,9 @@ $targets = @(
     @{ Arch = 'x64'; Platform = 'x64os'; Build = 'windows'; Exe = 'Promocodes.exe' }
     @{ Arch = 'arm64'; Platform = 'arm64'; Build = 'windows-arm64'; Exe = 'Promocodes-arm64.exe' }
 )
+if ($Mode -eq 'Smoke' -and (!$hosted -or $env:RUNNER_ARCH -notin $targets.Arch)) {
+    throw 'The installation test requires a supported GitHub-hosted Windows runner.'
+}
 
 $out = (New-Item -ItemType Directory -Force -Path 'dist/packages').FullName
 $snapshot = $Mode -eq 'Snapshot'
@@ -106,13 +109,15 @@ foreach ($target in $targets) {
             "/O$out" "/F$setupName" $installer
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed for $setupName" }
     }
-    if ((Get-Item -LiteralPath $setup).VersionInfo.FileVersion -cne $version) {
-        throw "$setup does not match $Tag."
+    # Inno Setup pads the version resource with spaces.
+    $setupVersion = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion.TrimEnd(' ')
+    if ($setupVersion -cne $version) {
+        throw "$setup has version '$setupVersion', expected '$version'."
     }
     if ($signed) {
         $null = Assert-WindowsSignature -Tool $tool -Path $setup -Publisher $publisher
     }
-    if ($Mode -eq 'Smoke' -and $hosted -and $env:RUNNER_ARCH -eq $target.Arch) {
+    if ($Mode -eq 'Smoke' -and $env:RUNNER_ARCH -eq $target.Arch) {
         Test-Installer -Setup $setup -Payload $exe -Publisher $publisher
     }
 }

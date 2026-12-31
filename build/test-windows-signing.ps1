@@ -25,6 +25,11 @@ try {
     Export-Certificate -Cert $cert -FilePath $public | Out-Null
     Import-Certificate -FilePath $public -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
     $env:PROMOCODES_TEST_THUMBPRINT = $thumbprint
+    # Even with a test certificate available, a real signing job must require Azure.
+    Remove-Item Env:\AZURE_SIGNING_ENDPOINT -ErrorAction SilentlyContinue
+    Assert-Rejected 'Missing or invalid Microsoft Artifact Signing configuration' {
+        & $release -Mode Sign -Tag v0.0.0-snapshot
+    }
     task release:snapshot
     if ($LASTEXITCODE -ne 0) { throw 'Signed snapshot failed.' }
     Remove-Item Env:\PROMOCODES_TEST_THUMBPRINT
