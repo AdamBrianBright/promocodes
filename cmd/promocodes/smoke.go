@@ -9,6 +9,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing/fstest"
 	"time"
 
@@ -20,6 +22,14 @@ import (
 // Run on the main thread in an interactive desktop session. Probe the actual
 // production runtime, both webviews, event delivery and the saved Go state.
 func main() {
+	windowsCI := slices.Contains(os.Args[1:], "--windows-ci")
+	if windowsCI {
+		// Exercise machine integration only on a fresh, disposable runner.
+		if runtime.GOOS != "windows" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+			log.Fatal("Windows integration checks require a GitHub-hosted Windows runner")
+		}
+		version = "ci"
+	}
 	dir, err := os.MkdirTemp("", "promocodes-smoke-")
 	if err != nil {
 		log.Fatal(err)
@@ -53,7 +63,7 @@ func main() {
 		}
 		files[name] = &fstest.MapFile{Data: data}
 	}
-	d := newDesktop(files, t, false, fmt.Sprintf("promocodes-smoke-%d", os.Getpid()))
+	d := newDesktop(files, t, windowsCI, fmt.Sprintf("promocodes-smoke-%d", os.Getpid()))
 	d.app.Event.On("probe", func(e *application.CustomEvent) {
 		log.Print("Webview: ", e.Data)
 		if e.Data != "saved" {
@@ -63,10 +73,18 @@ func main() {
 			if t.Settings().Minutes != 45 || len(t.Snapshot().Codes) != 1 || t.Snapshot().Codes[0].UsedAt.IsZero() {
 				log.Fatal("webview edits did not persist")
 			}
+			if windowsCI {
+				if err := verifyWindowsIntegration(d); err != nil {
+					log.Fatal(err)
+				}
+			}
+			log.Print("Closing library to tray")
+			waitUntil(func() bool { return windowVisible(d.main) })
 			d.main.Close()
-			waitUntil(func() bool { return !d.main.IsVisible() })
+			waitUntil(func() bool { return !windowVisible(d.main) })
+			log.Print("Reopening library")
 			d.showMain()
-			waitUntil(d.main.IsVisible)
+			waitUntil(func() bool { return windowVisible(d.main) })
 			log.Print("PASS: native library, used status, settings, close to tray and reopen")
 			os.RemoveAll(dir)
 			d.app.Quit()
@@ -76,6 +94,34 @@ func main() {
 	if err := d.app.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func verifyWindowsIntegration(d *Desktop) error {
+	defer d.startup(false)
+	p := d.tracker.Settings()
+	if enabled, err := d.app.Autostart.IsEnabled(); err != nil || !enabled || !p.StartAtLogin {
+		return fmt.Errorf("first launch registration failed (enabled=%v, error=%v): %s", enabled, err, d.startupError)
+	}
+	p.StartAtLogin = false
+	if err := d.SaveSettings(p); err != nil {
+		return err
+	}
+	if enabled, err := d.app.Autostart.IsEnabled(); err != nil || enabled || d.tracker.Settings().StartAtLogin {
+		return fmt.Errorf("startup opt-out failed (enabled=%v, error=%v)", enabled, err)
+	}
+	log.Print("PASS: Windows startup registration and opt-out")
+	if err := d.CopyCode("genshin:SMOKE01"); err != nil {
+		return err
+	}
+	if text, ok := d.app.Clipboard.Text(); !ok || text != "SMOKE01" {
+		return fmt.Errorf("clipboard did not contain the copied code")
+	}
+	log.Print("PASS: Windows clipboard")
+	if err := d.TestNotification(); err != nil {
+		return fmt.Errorf("Windows notification dispatch: %w", err)
+	}
+	log.Print("PASS: Windows notification dispatch")
+	return nil
 }
 
 func waitUntil(test func() bool) {

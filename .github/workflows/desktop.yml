@@ -32,9 +32,12 @@ jobs:
       - run: go run ./build ${{ matrix.target }}
       - if: runner.os == 'Windows'
         run: go run ./build windows-arm64
-      - name: Exercise Windows webviews and tray
+      - name: Exercise Windows webviews, tray, clipboard, login and notification APIs
         if: runner.os == 'Windows'
-        run: go run -tags "production,nativesmoke" ./cmd/promocodes
+        run: go run ./build windows-smoke
+      - name: Exercise macOS webviews and menu bar
+        if: runner.os == 'macOS'
+        run: go run -tags production,nativesmoke ./cmd/promocodes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Promocodes-${{ matrix.target }}

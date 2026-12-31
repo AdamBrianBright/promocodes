@@ -29,9 +29,9 @@ On first launch the packaged app enables startup at login, checks for codes and 
 
 Honkai Impact 3rd · Honkai: Star Rail · Genshin Impact · Zenless Zone Zero · Arknights: Endfield · Neverness to Everness · Girls' Frontline 2: Exilium · Silver Palace · Wuthering Waves · Blue Archive · Reverse: 1999 · Idle Obelisk Miner
 
-The [plan and source matrix](docs/PLAN.md) explains the selection and verification criteria. The [catalog](internal/source/catalog.go) defines 22 public endpoints, including community JSON APIs, game guides, and RSS feeds. A combined page is requested once if any covered game is enabled. Results for disabled games are ignored. RSS only accepts recent, explicitly labelled offers. It cannot catch image-only announcements, closed Discord posts or every regional event.
+The [plan and source matrix](docs/PLAN.md) explains the selection and verification criteria. The [catalog](internal/source/catalog.go) defines 23 public endpoints, including community JSON APIs, game guides, and RSS feeds. Nineteen are enabled by default. A combined page is requested once if any covered game is enabled. Results for disabled games are ignored. RSS only accepts recent, explicitly labelled offers. It cannot catch image-only announcements, closed Discord posts or every regional event.
 
-**Unknown** means the source supplied no reliable deadline. A past deadline expires a code even while offline. Without a deadline, an explicit expired listing or repeated absence from a complete list can archive it. At least two successful checks an hour apart are needed for removal. A still-active list can keep it visible. A feed rolling over or a failed request never counts as removal. Sources can disagree or lag the game, and account eligibility, region or usage caps can affect redemption.
+**Unknown** means the source supplied no reliable deadline. When current sources disagree, the earliest known deadline wins. A past deadline expires a code even while offline. Without a deadline, an explicit expired listing or repeated absence from a complete list can archive it. At least two successful checks an hour apart are needed for removal. A still-active list can keep it visible. A feed rolling over or a failed request never counts as removal. Sources can lag the game, and account eligibility, region or usage caps can affect redemption.
 
 ## Local data and removal
 
@@ -70,6 +70,8 @@ go run -tags production,nativesmoke ./cmd/promocodes
 ```
 
 The source check makes live requests without writing library data. It reports parse and HTTP failures and exits nonzero on errors. Zero matches on an announcement feed is normal. The native smoke command opens and closes real windows using temporary fixtures and checks used status, settings and tray reopening. Run it in an interactive desktop session. Ordinary Go tests use offline fixtures and a local HTTPS server.
+
+The Windows CI job also tests first-launch registration, opt-out, clipboard contents and native toast dispatch on a disposable GitHub runner. Local smoke tests leave login settings, the clipboard and notification permissions alone. Actual sign-in behavior and visible alerts depend on the machine and OS permissions.
 
 The optional browser tests require Node.js and Bun. They use a mock bridge and never contact game sites.
 

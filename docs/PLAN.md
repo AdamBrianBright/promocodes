@@ -27,9 +27,11 @@ Inspect unauthenticated HTTPS responses, access rules, content structure and emp
 
 [Open Gacha Codes](https://github.com/torikushiii/OpenGachaCodes/blob/main/README.md) lists active codes and rewards. Its response has no required expiration field. Tooltip's combined HTML has game-specific sections and optional offset-aware timestamps. A Steam announcement feed can have no code for weeks. Parse only explicitly labelled redeem codes in recent items. Treat disappearance from a rolling feed differently from removal from a maintained active list. Skip ambiguous dates and report that the deadline is unknown. Reject unexpected schemas before they affect existing records. Recheck sources when a layout changes.
 
-### Findings from the first live run
+### Findings from live checks
 
 All 22 endpoints returned usable responses on December 31, 2026. Six records included exact deadlines. Support two-letter mining codes and timestamps with and without seconds. Prefer the smaller active list from Pocket Tactics for Reverse because the alternative guide mixed hundreds of older entries into the active list. Keep the extra Beebom lists for Blue Archive, Idle Obelisk Miner, Silver Palace and Neverness to Everness available as opt-in fallbacks. Some entries in those lists conflicted with dated notices or more selective sources. Steam announcements supplement the other sources and can return zero matches. For Blue Archive, read the regular news feed and extract coupon table rows and UTC deadlines.
+
+A follow-up check added [GachaFans](https://gachafans.com/codes) as the 23rd endpoint. Its combined page covers Genshin, Star Rail, Zenless, Endfield, Neverness to Everness, Wuthering Waves and Silver Palace. Read only cards marked active and use the explicit expiry time. This added deadlines for Endfield and Neverness to Everness. All 23 sources passed the follow-up check. The two combined pages differed by up to 59 seconds on some deadlines. Retain each source's evidence across conditional requests, take the earliest active deadline and suppress duplicate reminders for sub-minute changes.
 
 ## 2. Establish the data model and scanner
 
@@ -47,7 +49,7 @@ Use [Wails v3](https://v3.wails.io/getting-started/installation/) with Go servic
 - Open on active, unused codes. Show game filters with counts, text search, sorting, last check, source failures and a refresh button. Keep copy and mark-used distinct. Confirm copy, allow undo, and provide separate Used and Expired views.
 - Show a precise local date when available, emphasize imminent deadlines, and distinguish unlisted dates from expired codes. Handle very long codes, missing rewards, no games selected, no matches, first scan and offline use. Support keyboard navigation and readable contrast.
 - Provide a settings window with general, game and source controls, cancel and save. Allow independent control of startup, tray behavior, alerts, expiry reminders, scan frequency, games and individual endpoints. Surface permission errors and provide a test notification.
-- Register the packaged app for per-user login on first launch, with a persistent opt-out. Make the tray usable to show the window, scan, open settings and quit. Closing to tray must leave the scheduler running. Explicit quit cancels outstanding requests. Keep development runs and automated tests from changing login settings.
+- Register the packaged app for per-user login on first launch, with a persistent opt-out. Make the tray usable to show the window, scan, open settings and quit. Closing to tray must leave the scheduler running. Explicit quit cancels outstanding requests. Keep development and local tests from changing login settings. Exercise registration and removal on a disposable Windows CI runner.
 
 ## 4. Verify and deliver
 

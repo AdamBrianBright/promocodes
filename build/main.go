@@ -34,6 +34,9 @@ func build(args []string) error {
 		return windows("amd64", winres.ArchAMD64, "dist/Promocodes.exe")
 	case len(args) == 1 && args[0] == "windows-arm64":
 		return windows("arm64", winres.ArchARM64, "dist/Promocodes-arm64.exe")
+	case len(args) == 1 && args[0] == "windows-smoke":
+		// Run the native integration test with the release icon and manifest.
+		return windows("amd64", winres.ArchAMD64, "")
 	case len(args) == 1 && args[0] == "macos":
 		return macOS()
 	default:
@@ -78,7 +81,8 @@ func windows(arch string, object winres.Arch, dest string) error {
 		return err
 	}
 	var rs winres.ResourceSet
-	if err := rs.SetIcon(winres.ID(1), ico); err != nil {
+	// Wails loads resource 3 for the Windows notification icon.
+	if err := rs.SetIcon(winres.RT_ICON, ico); err != nil {
 		return err
 	}
 	rs.SetManifest(winres.AppManifest{
@@ -110,6 +114,9 @@ func windows(arch string, object winres.Arch, dest string) error {
 	if closeErr != nil {
 		return closeErr
 	}
+	if dest == "" {
+		return run(nil, "go", "run", "-tags", "production,nativesmoke", "./cmd/promocodes", "--windows-ci")
+	}
 	if err := compile("windows", arch, dest); err != nil {
 		return err
 	}
@@ -135,7 +142,7 @@ func verifyWindows(arch, path string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := rs.GetIcon(winres.ID(1)); err != nil {
+	if _, err := rs.GetIcon(winres.RT_ICON); err != nil {
 		return err
 	}
 	manifest := rs.Get(winres.RT_MANIFEST, winres.ID(1), winres.LCIDDefault)
