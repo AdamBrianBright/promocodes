@@ -15,9 +15,7 @@ Download one Windows file from [GitHub Releases](https://github.com/AdamBrianBri
 | x64 | `Promocodes-Setup-x64.exe` | `Promocodes.exe` |
 | ARM64 | `Promocodes-Setup-arm64.exe` | `Promocodes-arm64.exe` |
 
-The installer adds a Start menu shortcut and installs under `%LocalAppData%\Programs\Promocodes` for the current user. For portable use, save the executable in a writable folder before launching. Both editions require the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
-
-The original v0.1.0 downloads are unsigned. The current release workflow requires a timestamped Windows signature on each download. Check **Properties → Digital Signatures** and compare the SHA-256 hash against `checksums.txt` from the same release.
+The installer adds a Start menu shortcut and installs under `%LocalAppData%\Programs\Promocodes` for the current user. For portable use, save the executable in a writable folder before launching. Both editions require the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). These Windows files are unsigned. Check the SHA-256 hash against `checksums.txt` from the same release.
 
 GitHub releases and in-app updates are Windows-only. On macOS 13 or later, [build locally](#build-locally) for Apple silicon and Intel. The local bundle has an ad hoc signature and is not notarized.
 
@@ -37,7 +35,7 @@ Both installed and portable Windows builds check this repository's [latest stabl
 
 **Install updates in the background** is off by default. Enabling it requires automatic checks and **Keep running when closed**. Promocodes installs only when the library and settings are both hidden. Reopening a window during the download pauses the restart. After an automatic update Promocodes returns to the tray or menu bar. Turning automatic checks off still allows manual updates.
 
-The app accepts a newer stable version with the expected filename for this machine. It downloads over HTTPS and verifies the file size and [SHA-256 digest from GitHub](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) before staging. The release workflow checks publisher signatures before publication. The updater itself relies on the GitHub repository and release metadata. A failed check or verification leaves the current installation in place. If the folder is read-only, quit the app and install the new download manually. A manual update is also necessary for builds that predate the updater.
+The app accepts a newer stable version with the expected filename for this machine. It downloads over HTTPS and verifies the file size and [SHA-256 digest from GitHub](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) before staging. This relies on the security of the GitHub repository and release metadata. There is no separate publisher signature. A failed check or verification leaves the current installation in place. If the folder is read-only, quit the app and install the new download manually. A manual update is also necessary for builds that predate the updater.
 
 ## Games and sources
 
@@ -84,8 +82,6 @@ Run `task dev` or `go run ./cmd/promocodes` for development with a separate **Pr
 
 ## Publishing a release
 
-Complete the [one-time Windows signing setup](docs/WINDOWS_SIGNING.md) before pushing a new release tag. Missing credentials, an invalid signature or a missing timestamp stops publication.
-
 The [Release workflow](.github/workflows/release.yml) runs on pushed version tags like `v1.2.3` or `v1.2.3-rc.1`. Each numeric component must be in the range 0–65535 for Windows version resources. Use canonical semantic versions with three numeric components and no build metadata. Prerelease tags publish a GitHub prerelease and are excluded from in-app updates.
 
 1. Run `task verify:all` on a desktop. On Windows with PowerShell 7, [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later and [GoReleaser](https://goreleaser.com/install/) v2.20.7, use `task release:snapshot` for a rehearsal with publishing disabled. This builds both executables and both installers under `dist/packages/` and verifies `dist/goreleaser/checksums.txt`.
@@ -96,10 +92,10 @@ The [Release workflow](.github/workflows/release.yml) runs on pushed version tag
    git push origin v1.2.3
    ```
 
-3. After the Windows and browser checks, the signing job signs both portable executables. [Inno Setup](build/windows.iss) packages those exact bytes and signs the installers and uninstallers. A separate Windows runner checks signatures, installs the native package, compares its payload and uninstalls it. [GoReleaser](.goreleaser.yml) rechecks the signed downloads and publishes them with release notes and `checksums.txt`. Only the publish job requests `contents: write`.
+3. The workflow runs Windows and browser checks on the tagged source. A Windows job runs [GoReleaser](.goreleaser.yml) and the [installer build](build/windows-release.ps1), including a silent installation, payload comparison and uninstall on the runner's architecture. It publishes four Windows files, release notes and `checksums.txt`. Only the publish job requests `contents: write` with the built-in `GITHUB_TOKEN`.
 4. Verify the downloads on the release page. Compare the output of `Get-FileHash .\Promocodes.exe -Algorithm SHA256` with the corresponding entry in `checksums.txt`. To verify all four downloads together, run `shasum -a 256 -c checksums.txt` in the download directory with a shell that provides `shasum`.
 
-To publish an existing tag after a packaging fix, open **Actions → Release → Run workflow** on `main` and supply the tag. Select **Test production signing without publishing a release** for a signing rehearsal. The workflow uses the packaging tools from the selected commit on `main`, tests and builds the tagged application source, and verifies the tag still points to the tested commit before publication.
+To publish an existing tag after a packaging fix, open **Actions → Release → Run workflow** on `main` and supply the tag. The workflow uses the packaging tools from the selected commit on `main`, tests and builds the tagged application source, and verifies the tag still points to the tested commit.
 
 Branch and pull request builds only upload CI artifacts. To build for a specific version locally, set `PROMOCODES_TAG` to a valid tag before running `task build`.
 

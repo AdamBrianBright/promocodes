@@ -7,13 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to build and sign
+        description: Existing version tag to build and publish
         type: string
         required: true
-      sign_only:
-        description: Test production signing without publishing a release
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -29,84 +25,8 @@ jobs:
     with:
       tag: ${{ inputs.tag || github.ref_name }}
 
-  sign:
-    name: Sign Windows executables and installers
-    needs: verify
-    environment: windows-signing
-    runs-on: windows-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write
-    outputs:
-      packages: ${{ steps.upload.outputs.artifact-id }}
-    env:
-      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
-    steps:
-      - name: Require Microsoft Artifact Signing configuration
-        run: |
-          $required = 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID',
-                      'AZURE_SIGNING_ENDPOINT', 'AZURE_SIGNING_ACCOUNT', 'AZURE_SIGNING_PROFILE'
-          $missing = $required | Where-Object { ![Environment]::GetEnvironmentVariable($_) }
-          if ($missing) { throw "Set $($missing -join ', ') in the windows-signing environment. See docs/WINDOWS_SIGNING.md." }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Fetch the binaries built and tested by this run
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.verify.outputs.binaries }}
-          path: dist/packages
-          digest-mismatch: error
-      - name: Log in to Azure with GitHub OIDC
-        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
-        with:
-          client-id: ${{ env.AZURE_CLIENT_ID }}
-          tenant-id: ${{ env.AZURE_TENANT_ID }}
-          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-      - name: Sign and timestamp the apps, then build and sign the installers
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
-        run: ./build/windows-release.ps1 -Mode Sign -Tag $env:TAG
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        id: upload
-        with:
-          name: Promocodes-signed-windows
-          path: |
-            dist/packages/Promocodes.exe
-            dist/packages/Promocodes-arm64.exe
-            dist/packages/Promocodes-Setup-x64.exe
-            dist/packages/Promocodes-Setup-arm64.exe
-          if-no-files-found: error
-          retention-days: 7
-
-  test-install:
-    name: Verify signed Windows installation
-    needs: sign
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.sign.outputs.packages }}
-          path: dist/packages
-          digest-mismatch: error
-      - name: Verify signatures and test the installer on a read-only runner
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
-        run: ./build/windows-release.ps1 -Mode Smoke -Tag $env:TAG
-
   publish:
-    if: github.event_name == 'push' || !inputs.sign_only
-    needs: [verify, sign, test-install]
+    needs: verify
     runs-on: windows-latest
     timeout-minutes: 25
     permissions:
@@ -135,13 +55,11 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !$env:VERIFIED_COMMIT -or $tagged -ne $env:VERIFIED_COMMIT) {
             throw 'The verified commit and release tag do not match.'
           }
-      - name: Fetch the same signed files that passed the installation test
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          artifact-ids: ${{ needs.sign.outputs.packages }}
-          path: source/dist/packages
-          digest-mismatch: error
-      - name: Recheck signatures, checksum and publish the signed files
+          go-version-file: source/go.mod
+          cache-dependency-path: source/go.sum
+      - name: Build and publish Windows executables, installers and checksums
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.7

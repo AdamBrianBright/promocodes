@@ -2,10 +2,10 @@ version: 2
 project_name: Promocodes
 dist: dist/goreleaser
 
-# Only snapshots build locally. A release must have all four signed assets.
+# Build the portable update payloads first, then package those exact bytes.
 before:
   hooks:
-    - 'pwsh -NoProfile -NonInteractive -File {{ or (index .Env "PROMOCODES_TOOLS") "." }}/build/windows-release.ps1 {{ if .IsSnapshot }}-Mode Snapshot -Tag v0.0.0-snapshot{{ else }}-Mode Verify -Tag {{ .Tag }}{{ end }}'
+    - 'pwsh -NoProfile -NonInteractive -File {{ or (index .Env "PROMOCODES_TOOLS") "." }}/build/windows-release.ps1 -Tag {{ if .IsSnapshot }}v0.0.0-snapshot{{ else }}{{ .Tag }}{{ end }}'
 builds:
   - skip: true
 
@@ -36,4 +36,4 @@ release:
 
     **Settings → Updates** checks for stable releases and can install updates in the background. Both installation methods use the same verified update files.
 
-    All four Windows downloads are digitally signed and timestamped. Check the signature in **Properties → Digital Signatures** and compare the SHA-256 hash with `checksums.txt`. Promocodes requires the [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+    These Windows files are unsigned. Compare the SHA-256 hash of your download with `checksums.txt`. Promocodes requires the [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
