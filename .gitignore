@@ -4,3 +4,8 @@
 *.out
 /node_modules/
 /test-results/
+
+/tests/node_modules/
+/tests/screenshots/
+/cmd/promocodes/*.syso
+!/build/

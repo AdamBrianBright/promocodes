@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Promocodes</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="library.js"></script>
+</head>
+<body class="library">
+  <aside>
+    <div class="brand"><img src="mark.svg" alt="" width="34" height="34">Promocodes</div>
+    <nav aria-label="Game filters">
+      <button id="all" class="game-button" aria-pressed="true"><i data-icon="grid"></i>All games<span class="count"></span></button>
+      <div class="group-label">My games<button id="edit" title="Manage games" aria-label="Manage games"><i data-icon="sliders"></i></button></div>
+      <div id="games"></div>
+    </nav>
+    <div class="sidebar-bottom">
+      <button id="settings"><i data-icon="settings"></i>Settings</button>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <div class="heading">
+        <h1 id="title">All codes</h1>
+        <div class="actions">
+          <button id="status" title="View source status"><span class="dot"></span><span id="last">Starting up</span></button>
+          <button id="refresh" class="primary"><i data-icon="refresh"></i><span>Refresh</span></button>
+        </div>
+      </div>
+      <div class="tools">
+        <div class="tabs" role="group" aria-label="Code status">
+          <button data-tab="active" aria-pressed="true">Active <span class="badge" id="active-count">0</span></button>
+          <button data-tab="used" aria-pressed="false"><i data-icon="check"></i>Used</button>
+          <button data-tab="expired" aria-pressed="false"><i data-icon="clock"></i>Expired</button>
+        </div>
+        <label class="search"><i data-icon="search"></i><input id="query" type="search" placeholder="Search codes" aria-label="Search codes or rewards" autocomplete="off" spellcheck="false"><kbd id="shortcut">/</kbd></label>
+      </div>
+      <div class="warning" id="warning" role="status" hidden></div>
+    </header>
+    <div id="table" role="table" aria-label="Promo codes">
+      <div class="columns" role="row">
+        <div role="columnheader"><button data-sort="code">Code &amp; game <i data-icon="sort"></i></button></div>
+        <div role="columnheader">Rewards</div>
+        <div role="columnheader"><button data-sort="expiry">Expires <i data-icon="down"></i></button></div>
+        <div role="columnheader" class="sort-menu"><label><i data-icon="sort"></i><span>Sort by</span><select id="order" aria-label="Sort codes"><option value="expiry">Expiring first</option><option value="found">Newest first</option><option value="code">Code A–Z</option></select></label></div>
+      </div>
+      <div id="list" role="rowgroup" tabindex="0" aria-label="Code list"></div>
+    </div>
+    <div class="empty" id="empty" hidden></div>
+  </main>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

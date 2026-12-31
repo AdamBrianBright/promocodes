@@ -1,0 +1,6 @@
+{
+  "name": "promocodes-ui-tests",
+  "private": true,
+  "scripts": { "test": "node ui.mjs" },
+  "devDependencies": { "playwright": "1.65.0" }
+}

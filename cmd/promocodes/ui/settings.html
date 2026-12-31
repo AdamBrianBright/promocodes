@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Promocodes Settings</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="settings.js"></script>
+</head>
+<body class="preferences">
+  <header>
+    <h1>Settings</h1>
+    <div class="tabs" role="group" aria-label="Settings category">
+      <button data-page="general" aria-pressed="true"><i data-icon="sliders"></i>General</button>
+      <button data-page="games"><i data-icon="games"></i>Games</button>
+      <button data-page="sources"><i data-icon="rss"></i>Sources</button>
+    </div>
+  </header>
+  <div id="error" class="warning" role="alert" hidden></div>
+  <main>
+    <section id="general">
+      <div class="section-title">Background checks</div>
+      <label class="option">
+        <i data-icon="clock"></i>
+        <span class="option-text">Check every<small>Also checks when Promocodes starts.</small></span>
+        <span class="interval"><input id="minutes" type="number" min="15" max="1440" step="1" required aria-label="Minutes between checks"> min</span>
+      </label>
+      <div id="startup"></div>
+      <div id="tray"></div>
+      <div class="section-title">Notifications</div>
+      <div id="alerts"></div>
+      <div id="reminders"></div>
+      <button id="test" class="link">Send test notification</button>
+    </section>
+    <section id="games" hidden></section>
+    <section id="sources" hidden></section>
+  </main>
+  <footer>
+    <span id="version"></span>
+    <button id="cancel" class="subtle">Cancel</button>
+    <button id="save" class="primary" disabled>Save changes</button>
+  </footer>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
