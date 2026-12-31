@@ -1,0 +1,129 @@
+version: '3'
+
+vars:
+  # Match the macOS deployment target used for packaged builds.
+  DESKTOP_GO: '{{if eq OS "darwin"}}MACOSX_DEPLOYMENT_TARGET=13.0 CGO_LDFLAGS=-mmacosx-version-min=13.0 {{end}}go'
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list
+
+  setup:
+    desc: Download and verify Go dependencies and the pinned Mockery tool
+    cmds:
+      - go mod download
+      - go mod verify
+
+  setup:ui:
+    desc: Install the optional browser test dependencies
+    dir: tests
+    cmds:
+      - bun install --frozen-lockfile --ignore-scripts
+      - bunx playwright install {{.CLI_ARGS}} chromium webkit
+
+  dev:
+    desc: Run with a separate development profile
+    cmds:
+      - '{{.DESKTOP_GO}} run ./cmd/promocodes'
+
+  mocks:
+    desc: Regenerate the test-only Testify mocks
+    cmds:
+      - go tool mockery
+
+  mocks:check:
+    desc: Regenerate mocks and check for unstaged changes
+    cmds:
+      - git ls-files --error-unmatch -- internal/tracker/mock_scanner_test.go
+      - task: mocks
+      - git diff --exit-code -- internal/tracker/mock_scanner_test.go
+
+  fmt:
+    desc: Format Go files
+    cmds:
+      - gofmt -w build cmd internal
+
+  fmt:check:
+    desc: Check Go formatting without changing files
+    cmds:
+      - |
+        files=$(gofmt -l build cmd internal) || exit 1
+        if [ -n "$files" ]; then
+          echo "$files"
+          echo 'Run task fmt to format these files.'
+          exit 1
+        fi
+
+  lint:
+    desc: Vet the application and native test harness
+    cmds:
+      - go vet ./...
+      - go vet -tags production,nativesmoke ./cmd/promocodes
+
+  test:
+    desc: Run offline Go tests
+    cmds:
+      - go test {{.CLI_ARGS}} ./...
+
+  test:race:
+    desc: Check the scanner and tracker for data races
+    cmds:
+      - go test -race {{.CLI_ARGS}} ./internal/...
+
+  test:ui:
+    desc: Exercise the embedded UI in Chromium and WebKit
+    dir: tests
+    cmds:
+      - node ui.mjs
+
+  test:native:
+    desc: Open real windows using a temporary profile and test single-instance behavior
+    cmds:
+      - '{{.DESKTOP_GO}} run -tags production,nativesmoke ./cmd/promocodes'
+
+  check:sources:
+    desc: Check all public endpoints live without changing the saved library
+    cmds:
+      - go run ./cmd/checksources {{.CLI_ARGS}}
+
+  verify:
+    desc: Verify dependencies, generated mocks, formatting, vet and offline tests
+    cmds:
+      - go mod verify
+      - go mod tidy -diff
+      - task: mocks:check
+      - task: fmt:check
+      - task: lint
+      - task: test
+
+  verify:all:
+    desc: Run verification, race tests, browser tests and the native desktop smoke test
+    cmds:
+      - task: verify
+      - task: test:race
+      - task: test:ui
+      - task: test:native
+
+  build:
+    desc: Build for this desktop platform (Windows by default outside macOS)
+    cmds:
+      - task: '{{if eq OS "darwin"}}build:macos{{else}}build:windows{{end}}'
+
+  build:windows:
+    desc: Build and verify Windows x64 and ARM64 executables
+    cmds:
+      - go run ./build windows
+      - go run ./build windows-arm64
+
+  build:macos:
+    desc: Build and verify the universal macOS app and ZIP on a Mac
+    cmds:
+      - go run ./build macos
+
+  build:all:
+    desc: Build both Windows executables and the macOS bundle on a Mac
+    cmds:
+      - task: build:windows
+      - task: build:macos

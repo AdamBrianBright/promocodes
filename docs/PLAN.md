@@ -53,6 +53,8 @@ Use [Wails v3](https://v3.wails.io/getting-started/installation/) with Go servic
 
 ## 4. Verify and deliver
 
+Use Testify for assertions and a Mockery-generated scanner to exercise the scheduler without contacting any publisher. Pin the generator in the Go module, keep the generated mock in a test-only file, and check regeneration in CI. Use the same [Taskfile](../Taskfile.yml) for local and hosted verification. Keep live requests opt-in through `task check:sources`.
+
 | Gate | Acceptance criteria |
 | --- | --- |
 | Parser tests | Representative JSON, HTML and RSS, empty responses, malformed pages, archived sections, unrelated text, time zones and repeated codes |

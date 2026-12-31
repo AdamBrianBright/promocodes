@@ -1,4 +1,5 @@
 /dist/
+/.task/
 .DS_Store
 *.test
 *.out
