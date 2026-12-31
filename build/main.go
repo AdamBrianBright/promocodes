@@ -34,12 +34,10 @@ func main() {
 func build(args []string) error {
 	b := builder{version: "0.1.0", dir: "dist"}
 	tag := os.Getenv("PROMOCODES_TAG")
-	if len(args) == 2 && args[0] == "release" {
-		tag, b.dir = args[1], "dist/packages"
-	} else if len(args) != 1 || args[0] == "release" {
-		return fmt.Errorf("usage: go run ./build windows | windows-arm64 | macos | release <tag>")
+	if len(args) != 1 {
+		return fmt.Errorf("usage: go run ./build windows | windows-arm64 | macos")
 	}
-	if tag != "" || args[0] == "release" {
+	if tag != "" {
 		v, err := release.Version(tag)
 		if err != nil {
 			return err
@@ -50,17 +48,6 @@ func build(args []string) error {
 		return err
 	}
 	switch args[0] {
-	case "release":
-		if runtime.GOOS != "darwin" {
-			return fmt.Errorf("release packaging requires macOS")
-		}
-		if err := b.windows("amd64", winres.ArchAMD64, release.WindowsAMD64); err != nil {
-			return err
-		}
-		if err := b.windows("arm64", winres.ArchARM64, release.WindowsARM64); err != nil {
-			return err
-		}
-		return b.macOS()
 	case "windows":
 		return b.windows("amd64", winres.ArchAMD64, release.WindowsAMD64)
 	case "windows-arm64":

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"path/filepath"
+	"runtime"
 
 	"github.com/AdamBrianBright/promocodes/internal/release"
 	"github.com/AdamBrianBright/promocodes/internal/update"
@@ -11,6 +13,10 @@ import (
 func (d *Desktop) setupUpdates(profile string) bool {
 	if _, err := release.Version("v" + version); err != nil {
 		return false // Never replace a go run or native test executable.
+	}
+	if runtime.GOOS != "windows" {
+		d.updateInitErr = errors.New("in-app updates are available for Windows builds only")
+		return false
 	}
 	engine, err := update.Configure(d.app.Updater, version, update.NewGitHub())
 	if err != nil {

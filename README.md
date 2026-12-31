@@ -8,12 +8,16 @@ A local desktop tracker for game redemption codes on Windows and macOS. Promocod
 
 ## Get started
 
-Choose your download from [GitHub Releases](https://github.com/AdamBrianBright/promocodes/releases). Before the first release you can use the artifacts from a successful [Desktop build](https://github.com/AdamBrianBright/promocodes/actions/workflows/desktop.yml) or [build locally](#build-locally). Put the app in its permanent location before launching. In-place updates need write access to the folder containing the executable or app bundle.
+Download one Windows file from [GitHub Releases](https://github.com/AdamBrianBright/promocodes/releases/latest). Choose the architecture shown under **Settings → System → About → System type** in Windows.
 
-- **Windows** — Run `Promocodes.exe` on x64 or `Promocodes-arm64.exe` on ARM64. The app uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
-- **macOS 13 or later** — Unzip `Promocodes-macOS.zip` and move `Promocodes.app` to Applications. The universal build supports Apple silicon and Intel.
+| Windows PC | Installer | Portable executable |
+| --- | --- | --- |
+| x64 | `Promocodes-Setup-x64.exe` | `Promocodes.exe` |
+| ARM64 | `Promocodes-Setup-arm64.exe` | `Promocodes-arm64.exe` |
 
-The Windows builds are unsigned. The macOS app has a local ad-hoc signature and is not notarized. OS security checks may restrict downloaded builds. You can build from a trusted checkout instead.
+The installer adds a Start menu shortcut and installs under `%LocalAppData%\Programs\Promocodes` for the current user. For portable use, save the executable in a writable folder before launching. Both editions require the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). These Windows files are unsigned. Check the SHA-256 hash against `checksums.txt` from the same release.
+
+GitHub releases and in-app updates are Windows-only. On macOS 13 or later, [build locally](#build-locally) for Apple silicon and Intel. The local bundle has an ad hoc signature and is not notarized.
 
 On first launch the packaged app enables startup at login, checks for codes and requests system notification access where needed. The default check interval is one hour. The first alert may include many existing codes. Open **Settings → General** to change the interval (15–1440 minutes), login startup, background behavior, new-code alerts and 24-hour expiry reminders. Use **Send test notification** to check OS permissions.
 
@@ -27,7 +31,7 @@ On first launch the packaged app enables startup at login, checks for codes and 
 
 ## App updates
 
-Packaged builds check this repository's [latest stable release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) at launch and every 24 hours. An **Update available** button appears in the library. Open **Settings → Updates** or **App updates…** from the tray to check manually, review releases or choose **Update & restart**. Save or cancel any pending settings changes before restarting. Used codes, history and preferences stay in your profile.
+Both installed and portable Windows builds check this repository's [latest stable release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) at launch and every 24 hours. The updater replaces the program with the matching portable executable. An **Update available** button appears in the library. Open **Settings → Updates** or **App updates…** from the tray to check manually, review releases or choose **Update & restart**. Save or cancel any pending settings changes before restarting. Used codes, history and preferences stay in your profile.
 
 **Install updates in the background** is off by default. Enabling it requires automatic checks and **Keep running when closed**. Promocodes installs only when the library and settings are both hidden. Reopening a window during the download pauses the restart. After an automatic update Promocodes returns to the tray or menu bar. Turning automatic checks off still allows manual updates.
 
@@ -50,7 +54,7 @@ Settings and the library live in a per-user JSON file. The app sends HTTPS reque
 | Windows | `%AppData%\Promocodes\library.json` |
 | macOS | `~/Library/Application Support/Promocodes/library.json` |
 
-To uninstall, turn off **Start at login**, save, quit from the tray, then remove the executable or app. Remove the data file only if you also want to delete history. To back up or repair a file, quit the app first. An unreadable file is left intact.
+To uninstall, turn off **Start at login**, save and quit from the tray. For an installed copy, open **Settings → Apps → Installed apps** in Windows and uninstall Promocodes. For a portable or local build, remove the executable or app. Remove the data file only if you also want to delete history. To back up or repair a file, quit the app first. An unreadable file is left intact.
 
 ## Build locally
 
@@ -80,7 +84,7 @@ Run `task dev` or `go run ./cmd/promocodes` for development with a separate **Pr
 
 The [Release workflow](.github/workflows/release.yml) runs on pushed version tags like `v1.2.3` or `v1.2.3-rc.1`. Each numeric component must be in the range 0–65535 for Windows version resources. Use canonical semantic versions with three numeric components and no build metadata. Prerelease tags publish a GitHub prerelease and are excluded from in-app updates.
 
-1. Run `task verify:all` on a desktop. On a Mac with [GoReleaser](https://goreleaser.com/install/) v2.20.7 installed, run `task release:snapshot` for a local rehearsal with publishing disabled. This builds all three packages under `dist/packages/` and verifies `dist/goreleaser/checksums.txt`.
+1. Run `task verify:all` on a desktop. On Windows with PowerShell 7, [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later and [GoReleaser](https://goreleaser.com/install/) v2.20.7, use `task release:snapshot` for a rehearsal with publishing disabled. This builds both executables and both installers under `dist/packages/` and verifies `dist/goreleaser/checksums.txt`.
 2. Push the reviewed commit and wait for the Desktop checks. Create and push a new version tag on that commit. For example, the following commands publish version 1.2.3.
 
    ```sh
@@ -88,8 +92,10 @@ The [Release workflow](.github/workflows/release.yml) runs on pushed version tag
    git push origin v1.2.3
    ```
 
-3. The workflow reuses the Windows, macOS and browser checks at the tag. A macOS job then runs [GoReleaser](.goreleaser.yml) with the shared [packager](build/main.go). It publishes both Windows executables, the universal macOS ZIP, release notes and `checksums.txt`. Only the publish job requests `contents: write` with the built-in `GITHUB_TOKEN`.
-4. Verify the downloads on the release page. On macOS, download all three files and the checksum list into one directory and run `shasum -a 256 -c checksums.txt`. On Windows, compare the result of `Get-FileHash .\Promocodes.exe -Algorithm SHA256` with the corresponding entry.
+3. The workflow runs Windows and browser checks on the tagged source. A Windows job runs [GoReleaser](.goreleaser.yml) and the [installer build](build/windows-release.ps1), including a silent installation, payload comparison and uninstall on the runner's architecture. It publishes four Windows files, release notes and `checksums.txt`. Only the publish job requests `contents: write` with the built-in `GITHUB_TOKEN`.
+4. Verify the downloads on the release page. Compare the output of `Get-FileHash .\Promocodes.exe -Algorithm SHA256` with the corresponding entry in `checksums.txt`. To verify all four downloads together, run `shasum -a 256 -c checksums.txt` in the download directory with a shell that provides `shasum`.
+
+To publish an existing tag after a packaging fix, open **Actions → Release → Run workflow** on `main` and supply the tag. The workflow uses the packaging tools from the selected commit on `main`, tests and builds the tagged application source, and verifies the tag still points to the tested commit.
 
 Branch and pull request builds only upload CI artifacts. To build for a specific version locally, set `PROMOCODES_TAG` to a valid tag before running `task build`.
 
@@ -107,7 +113,7 @@ The Go tests use [Testify](https://github.com/stretchr/testify) assertions and [
 | `task test:native` | Real windows and single-instance behavior with an isolated profile |
 | `task test:update` | Verify, swap and relaunch a disposable app on Windows or macOS with an offline release fixture |
 | `task release:check` | Check GoReleaser configuration |
-| `task release:snapshot` | Build and verify Windows and macOS release packages locally on a Mac |
+| `task release:snapshot` | Build Windows executables and installers and verify all four checksums on Windows |
 | `task verify:all` | All offline checks, including races and both desktop and browser tests |
 | `task check:sources -- -details` | Live source coverage and reported rewards and deadlines |
 

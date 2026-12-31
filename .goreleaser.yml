@@ -2,11 +2,10 @@ version: 2
 project_name: Promocodes
 dist: dist/goreleaser
 
-# The shared packager produces resource-bearing PE files and an ad hoc signed
-# universal .app. Use the same binaries here and in the desktop checks.
+# Build the portable update payloads first, then package those exact bytes.
 before:
   hooks:
-    - 'go run ./build release {{ if .IsSnapshot }}v0.0.0-snapshot{{ else }}{{ .Tag }}{{ end }}'
+    - 'pwsh -NoProfile -NonInteractive -File {{ or (index .Env "PROMOCODES_TOOLS") "." }}/build/windows-release.ps1 -Tag {{ if .IsSnapshot }}v0.0.0-snapshot{{ else }}{{ .Tag }}{{ end }}'
 builds:
   - skip: true
 
@@ -16,7 +15,8 @@ checksum:
   extra_files: &packages
     - glob: dist/packages/Promocodes.exe
     - glob: dist/packages/Promocodes-arm64.exe
-    - glob: dist/packages/Promocodes-macOS.zip
+    - glob: dist/packages/Promocodes-Setup-x64.exe
+    - glob: dist/packages/Promocodes-Setup-arm64.exe
 
 release:
   github:
@@ -25,5 +25,15 @@ release:
   prerelease: auto
   extra_files: *packages
   header: |
-    Download **Promocodes.exe** for Windows x64, **Promocodes-arm64.exe** for Windows ARM64, or **Promocodes-macOS.zip** for Apple silicon and Intel Macs.
-    See the [installation instructions](https://github.com/AdamBrianBright/promocodes/blob/{{ .Tag }}/README.md#get-started) for platform requirements and signing details.
+    ## Windows downloads
+
+    | Architecture | Installer | Portable executable |
+    | --- | --- | --- |
+    | x64 | `Promocodes-Setup-x64.exe` | `Promocodes.exe` |
+    | ARM64 | `Promocodes-Setup-arm64.exe` | `Promocodes-arm64.exe` |
+
+    Choose one file for your PC. The installer uses your Windows account and adds a Start menu shortcut. For portable use, save the executable in a writable folder.
+
+    **Settings → Updates** checks for stable releases and can install updates in the background. Both installation methods use the same verified update files.
+
+    These Windows files are unsigned. Compare the SHA-256 hash of your download with `checksums.txt`. Promocodes requires the [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).

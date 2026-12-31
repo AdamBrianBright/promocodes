@@ -4,7 +4,7 @@
 
 Deliver a local Go desktop application for Windows first and macOS alongside it. One running instance watches public redemption-code sources after sign-in. A player should be able to open the tray, find an unused code, check its game, reward, source and remaining time, copy the exact code, and dismiss it as used without entering game credentials. Redemption stays in the player's hands.
 
-Use the existing Go module and empty main branch. Ship a Windows GUI executable and a macOS application bundle with embedded UI assets. Keep binaries and personal state out of Git. Target English-language, global sources first. Preserve region and server qualifications in reward text. A listing is a source's report, never a guarantee of eligibility.
+Ship Windows x64 and ARM64 executables and per-user installers with embedded UI assets. Keep macOS available for local builds. Keep binaries and personal state out of Git. Target English-language, global sources first. Preserve region and server qualifications in reward text. A listing is a source's report, never a guarantee of eligibility.
 
 ## 1. Research and qualify sources
 
@@ -61,9 +61,9 @@ Use Testify for assertions and Mockery-generated scanner and update engine mocks
 | Tracker tests | Cross-source and cross-game identity, first scan, repeated scan, expiry at the boundary, failure recovery, reminder suppression, settings changes, restart and concurrent use |
 | UI tests | Exercise copy, archive, undo, filters, settings, scan failures and empty states with deterministic data. Inspect the layout at default and minimum window sizes |
 | Live check | Print each source status and coverage for all twelve titles without persisting user data. Investigate every failed endpoint. Zero currently active codes is a valid result |
-| Packaging | Run formatting, unit tests, race detector and vet. Build a Windows GUI binary and a macOS bundle. Check architecture, resources and metadata. Add CI for native builds |
-| Updates | Test version and architecture selection, redirects, file size, digest mismatches, failure recovery and safe restarts. Exercise the real swap helper with a disposable app on both platforms |
-| Releases | Rehearse all three packages and verify their checksums. On a version tag, gate GoReleaser publication on the complete desktop workflow. Offer only newer stable releases to users |
+| Packaging | Run formatting, unit tests, race detector and vet. Verify Windows architecture, resources and metadata. Compare the installed executable with the portable download and exercise uninstall on a disposable runner |
+| Updates | Test version and architecture selection, redirects, file size, digest mismatches, failure recovery and safe restarts. Exercise the real swap helper with a disposable app |
+| Releases | Rehearse all four Windows packages and verify their checksums. Gate GoReleaser publication on Windows and browser checks. Offer only newer stable Windows releases to users |
 | Native acceptance | On each available OS check tray, startup opt-out, notification permission and delivery, clipboard and second launch. Document checks that still require another OS, a signed build or user interaction |
 | Handoff | Document installation, source limitations, state location, removal, development and test commands. Review the diff, commit in logical units, push to origin/main and compare the remote commit with local HEAD |
 

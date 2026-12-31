@@ -141,8 +141,8 @@ tasks:
       - goreleaser check
 
   release:snapshot:
-    desc: Rehearse release packaging on a Mac without publishing
+    desc: Build and verify Windows executables and installers without publishing
     cmds:
       - task: release:check
       - goreleaser release --snapshot --clean
-      - cd dist/packages && shasum -a 256 -c ../goreleaser/checksums.txt
+      - pwsh -NoProfile -NonInteractive -File ./build/verify-checksums.ps1

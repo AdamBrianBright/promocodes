@@ -4,26 +4,28 @@ on:
     branches: ['**']
   pull_request:
   workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    outputs:
+      commit:
+        value: ${{ jobs.package.outputs.commit }}
 permissions:
   contents: read
 
 jobs:
   package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: windows
-            files: dist/*.exe
-          - os: macos-latest
-            target: macos
-            files: dist/Promocodes-macOS.zip
-    runs-on: ${{ matrix.os }}
+    name: Windows x64 and ARM64
+    runs-on: windows-latest
     timeout-minutes: 20
+    outputs:
+      commit: ${{ steps.checkout.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -32,32 +34,29 @@ jobs:
         with:
           version: '3.55.0'
       - run: task verify
-      - if: runner.os == 'macOS'
-        run: task test:race
-      - run: task build:${{ matrix.target }}
-        env:
-          PROMOCODES_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-      - name: Replace and relaunch a disposable app using the native update helper
-        run: task test:update
-      - name: Exercise Windows webviews, tray, clipboard, login and notification APIs
-        if: runner.os == 'Windows'
-        run: go run ./build windows-smoke
-      - name: Exercise macOS webviews and menu bar
-        if: runner.os == 'macOS'
-        run: task test:native
-      - name: Install GoReleaser for a release rehearsal
-        if: runner.os == 'macOS' && github.ref_type != 'tag'
+      - run: task test:race
+      - name: Install GoReleaser
+        if: inputs.tag == ''
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.7
           install-only: true
-      - name: Verify release packages without publishing
-        if: runner.os == 'macOS' && github.ref_type != 'tag'
+      - name: Verify Windows installers and checksums without publishing
+        if: inputs.tag == ''
         run: task release:snapshot
+      - run: task build:windows
+        env:
+          PROMOCODES_TAG: ${{ inputs.tag }}
+      - name: Replace and relaunch a disposable app using the native update helper
+        run: task test:update
+      - name: Exercise Windows webviews, tray, clipboard, login and notification APIs
+        run: go run ./build windows-smoke
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Promocodes-${{ matrix.target }}
-          path: ${{ matrix.files }}
+          name: Promocodes-windows
+          path: |
+            dist/Promocodes.exe
+            dist/Promocodes-arm64.exe
           if-no-files-found: error
 
   interface:
@@ -66,6 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
