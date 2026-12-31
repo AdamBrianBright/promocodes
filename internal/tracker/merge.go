@@ -19,7 +19,6 @@ func (s *state) merge(results []source.Result, now time.Time) []Entry {
 		s.Records[r.ID] = r
 	}
 	created := map[string]bool{}
-	preferred := map[string]bool{}
 	for _, result := range results {
 		site := result.Site
 		if !s.Settings.enabled(site) {
@@ -49,11 +48,8 @@ func (s *state) merge(results []source.Result, now time.Time) []Entry {
 				if _, ok := s.Records[id]; !ok {
 					created[id] = true
 				}
-				s.observe(site, x, now, !preferred[id] && !x.Expired)
+				s.observe(site, x, now)
 				if !x.Expired {
-					if x.Rewards != "" {
-						preferred[id] = true
-					}
 					if x.ExpiresAt.IsZero() || x.ExpiresAt.After(now) {
 						h.Count++
 					}
@@ -86,9 +82,10 @@ func (s *state) merge(results []source.Result, now time.Time) []Entry {
 	}
 	s.LastScan = now
 	var discovered []Entry
-	for id := range created {
-		r := s.Records[id]
-		if r.UsedAt.IsZero() && r.expiry(now) == "" {
+	for id, r := range s.Records {
+		r.reconcile()
+		s.Records[id] = r
+		if created[id] && r.UsedAt.IsZero() && r.expiry(now) == "" {
 			discovered = append(discovered, r.Entry)
 		}
 	}
@@ -154,7 +151,7 @@ func (s *state) alerts(now time.Time, discovered []Entry) []Alert {
 	var due []Entry
 	for id, r := range s.Records {
 		if !s.Settings.Games[r.Game] || !r.UsedAt.IsZero() || r.ExpiresAt.IsZero() || r.ExpiresAt.Sub(now) > 24*time.Hour ||
-			r.RemindedFor.Equal(r.ExpiresAt) || r.expiry(now) != "" {
+			r.RemindedFor.Sub(r.ExpiresAt).Abs() < time.Minute || r.expiry(now) != "" {
 			continue
 		}
 		r.RemindedFor = r.ExpiresAt

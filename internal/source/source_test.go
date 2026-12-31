@@ -140,3 +140,17 @@ func TestFetchAndRevalidate(t *testing.T) {
 		t.Fatal("ignored cancellation")
 	}
 }
+
+func TestVerifiedCards(t *testing.T) {
+	body := `<time datetime="2001-01-01T01:02:03Z">Updated</time>
+	<article data-status="active">
+	<button data-track="code_copy" data-track-game="nte" data-track-code="GIFT01"></button>
+	<ul aria-label="Rewards"><li><span>Coin</span><span>×<!-- -->50</span></li></ul>
+	<span><span>Expires:</span><span>until <time dateTime="2027-01-31T15:59:00.000Z">January 31</time></span></span></article>
+	<article data-status="unverified"><button data-track="code_copy" data-track-game="genshin" data-track-code="MAYBE"></button></article>
+	<article data-status="active"><button data-track="code_copy" data-track-game="another-game" data-track-code="IGNORE"></button></article>`
+	x, err := parseGachaFans("", []byte(body), now)
+	if err != nil || len(x) != 1 || x[0].Game != "nte" || x[0].Code != "GIFT01" || x[0].Rewards != "Coin ×50" || x[0].ExpiresAt.Format(time.RFC3339) != "2027-01-31T15:59:00Z" {
+		t.Fatal(x, err)
+	}
+}

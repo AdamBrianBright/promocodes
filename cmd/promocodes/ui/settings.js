@@ -159,6 +159,7 @@ $('#test').onclick = async () => {
   $('#test').disabled = true;
   try {
     await call('TestNotification');
+    $('#error').hidden = true;
     toast('Test notification sent');
   } catch (err) { failure(err); }
   finally { syncReminders(); }

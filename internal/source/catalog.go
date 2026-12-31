@@ -71,6 +71,8 @@ func steam(id, app string) Site {
 var Sites = []Site{
 	{ID: "tooltip", Name: "Tooltip.GG", URL: "https://tooltip.gg/gacha-games/codes/",
 		Kind: "Website", Games: []string{"genshin", "starrail", "zenless", "wuwa", "silver"}, parse: parseTooltip},
+	{ID: "gachafans", Name: "GachaFans", URL: "https://gachafans.com/codes",
+		Kind: "Website", Games: []string{"genshin", "starrail", "zenless", "endfield", "nte", "wuwa", "silver"}, parse: parseGachaFans},
 	{ID: "ennead-hi3", Name: "Ennead", URL: "https://api.ennead.cc/mihoyo/honkai/codes",
 		Kind: "API", Games: []string{"hi3"}, parse: parseAPI},
 	gameAPI("starrail"), gameAPI("genshin"), gameAPI("zenless"), gameAPI("endfield"),

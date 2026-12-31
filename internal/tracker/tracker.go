@@ -119,7 +119,7 @@ func (t *Tracker) SetUsed(id string, used bool) error {
 	if !ok {
 		return errors.New("code no longer available")
 	}
-	if used == !r.UsedAt.IsZero() {
+	if (used && !r.UsedAt.IsZero()) || (!used && r.UsedAt.IsZero()) {
 		return nil
 	}
 	r.UsedAt = time.Time{}
@@ -160,7 +160,9 @@ func (t *Tracker) scan(ctx context.Context, changed func()) []Alert {
 	}
 	t.mu.Unlock()
 	changed()
-	results := t.scanner.Scan(ctx, sites, cache)
+	scanCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	results := t.scanner.Scan(scanCtx, sites, cache)
+	cancel()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.scanning = false
@@ -190,45 +192,83 @@ func (t *Tracker) reminders(now time.Time) []Alert {
 	return alerts
 }
 
-func (t *Tracker) notify(alerts []Alert, send func(Alert) error) {
-	for _, a := range alerts {
-		if !t.Settings().Notifications {
+// ReportNotification lets a successful settings test dismiss a previous
+// delivery error without waiting for another code to arrive.
+func (t *Tracker) ReportNotification(err error) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	last := t.notificationError
+	t.notificationError = ""
+	if err != nil && t.data.Settings.Notifications {
+		t.notificationError = err.Error()
+	}
+	return last != t.notificationError
+}
+
+// A system permission prompt may be open for minutes. Keep it off the
+// scheduler's goroutine so the library and manual refresh remain usable.
+func (t *Tracker) deliver(ctx context.Context, queue <-chan []Alert, changed func(), send func(Alert) error) {
+	for {
+		select {
+		case <-ctx.Done():
 			return
+		case alerts := <-queue:
+			for _, a := range alerts {
+				if ctx.Err() != nil || !t.Settings().Notifications {
+					break
+				}
+				err := send(a)
+				if ctx.Err() != nil {
+					return
+				}
+				if t.ReportNotification(err) {
+					changed()
+				}
+			}
 		}
-		err := send(a)
-		t.mu.Lock()
-		t.notificationError = ""
-		if err != nil {
-			t.notificationError = err.Error()
-		}
-		t.mu.Unlock()
 	}
 }
 
 // Run has a single reader for manual requests and automatic scans. The timer
 // starts after each scan so a slow server never causes overlapping checks.
 func (t *Tracker) Run(ctx context.Context, changed func(), send func(Alert) error) {
+	queue := make(chan []Alert, 8)
+	go t.deliver(ctx, queue, changed, send)
 	t.Refresh()
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
+		var alerts []Alert
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.reset:
+			timer.Reset(time.Duration(t.Settings().Minutes) * time.Minute)
+			continue
 		case <-t.request:
-			t.notify(t.scan(ctx, changed), send)
-			changed()
+			alerts = t.scan(ctx, changed)
+			timer.Reset(time.Duration(t.Settings().Minutes) * time.Minute)
 		case <-timer.C:
 			t.Refresh()
 			continue
 		case <-tick.C:
-			t.notify(t.reminders(time.Now().UTC()), send)
-			changed()
-			continue
+			alerts = t.reminders(time.Now().UTC())
+			if len(alerts) == 0 {
+				continue
+			}
 		}
-		timer.Reset(time.Duration(t.Settings().Minutes) * time.Minute)
+		if ctx.Err() != nil {
+			return
+		}
+		changed()
+		if len(alerts) > 0 {
+			select {
+			case queue <- alerts:
+			case <-ctx.Done():
+				return
+			}
+		}
 	}
 }

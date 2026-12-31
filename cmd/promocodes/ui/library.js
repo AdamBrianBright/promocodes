@@ -1,7 +1,7 @@
 import {call, on, $, $$, el, icon, glyph, button, timestamp, toast, report} from './shared.js';
 
 let data, game = '', tab = 'active', order = 'expiry', reverse = false, expanded = '';
-let request = 0;
+let request = 0, deadlineTimer;
 const names = new Map(), sites = new Map();
 
 async function load() {
@@ -10,6 +10,13 @@ async function load() {
     const next = await call('Snapshot');
     if (request !== id) return;
     data = next;
+    // Refresh on the actual deadline, even when the network is offline or
+    // the next scheduled check is hours away. The Go clock owns expiry.
+    clearTimeout(deadlineTimer);
+    const now = Date.now();
+    const until = data.codes.reduce((wait,c) => c.expiresAt && !c.expired
+      ? Math.min(wait,Date.parse(c.expiresAt) - now + 50) : wait,60000);
+    if (!document.hidden) deadlineTimer = setTimeout(load,Math.max(250,until));
     data.games.forEach(g => names.set(g.id, g.name));
     data.sites.forEach(s => sites.set(s.id, s));
     if (game && !data.settings.games[game]) selectGame('');
@@ -92,7 +99,7 @@ function status() {
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(data.lastScan)) / 60000));
   let last = 'Waiting for first check';
   if (data.lastScan) last = 'Checked ' + (minutes < 1 ? 'just now' : minutes < 60 ? minutes + ' min ago' : Math.floor(minutes / 60) + ' h ago');
-  if (errors.length) last = errors.length === enabled.length ? 'Offline · showing saved codes' : errors.length + (errors.length === 1 ? ' source failed' : ' sources failed');
+  if (errors.length) last = errors.length === enabled.length ? 'Checks failed · showing saved codes' : errors.length + (errors.length === 1 ? ' source failed' : ' sources failed');
   if (!enabled.length) last = 'Checks paused';
   if (data.scanning) last = 'Checking sources…';
   $('#last').textContent = last;
@@ -290,6 +297,10 @@ document.addEventListener('keydown', e => {
     render();
   }
 });
-on('library:changed', load);
+on('library:changed', () => { if (!document.hidden) load(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearTimeout(deadlineTimer);
+  else load();
+});
 window.addEventListener('focus',load);
 load();

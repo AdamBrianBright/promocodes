@@ -182,5 +182,9 @@ func (d *Desktop) send(a tracker.Alert) error {
 }
 
 func (d *Desktop) TestNotification() error {
-	return d.send(tracker.Alert{Title: "Promocodes", Body: "Notifications are working. New game codes will appear here."})
+	err := d.send(tracker.Alert{Title: "Promocodes", Body: "Notifications are working. New game codes will appear here."})
+	if d.tracker.ReportNotification(err) {
+		d.changed()
+	}
+	return err
 }

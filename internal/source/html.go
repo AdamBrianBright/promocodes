@@ -87,13 +87,7 @@ func parseTooltip(_ string, body []byte, _ time.Time) ([]Listing, error) {
 				}
 			}
 			if list := child(row, "ul"); list != nil {
-				var rewards []string
-				for li := range list.ChildNodes() {
-					if li.Type == html.ElementNode && li.Data == "li" {
-						rewards = append(rewards, text(li))
-					}
-				}
-				x.Rewards = clean(strings.Join(rewards, ", "))
+				x.Rewards = listRewards(list)
 			}
 			if !validCode(x.Code) {
 				return nil, errLayout
@@ -105,6 +99,81 @@ func parseTooltip(_ string, body []byte, _ time.Time) ([]Listing, error) {
 		return nil, errLayout
 	}
 	return items, nil
+}
+
+var fanGames = map[string]string{
+	"genshin": "genshin", "hsr": "starrail", "zzz": "zenless", "wuwa": "wuwa",
+	"silver-palace": "silver", "endfield": "endfield", "nte": "nte",
+}
+
+// A GachaFans page mixes verified and unverified suggestions. Only ingest
+// verified cards. Read the expiry line, never the page's update timestamp.
+func parseGachaFans(_ string, body []byte, _ time.Time) ([]Listing, error) {
+	doc, err := html.Parse(bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	var items []Listing
+	recognized := false
+	for card := range doc.Descendants() {
+		if card.Type != html.ElementNode || card.Data != "article" {
+			continue
+		}
+		status := attr(card, "data-status")
+		if status != "active" && status != "unverified" {
+			continue
+		}
+		var x Listing
+		for n := range card.Descendants() {
+			if n.Type != html.ElementNode {
+				continue
+			}
+			switch n.Data {
+			case "button":
+				if attr(n, "data-track") != "code_copy" {
+					continue
+				}
+				x.Game = fanGames[attr(n, "data-track-game")]
+				x.Code = attr(n, "data-track-code")
+			case "ul":
+				if attr(n, "aria-label") == "Rewards" {
+					x.Rewards = listRewards(n)
+				}
+			case "time":
+				if !strings.HasPrefix(text(n.Parent.Parent), "Expires") {
+					continue
+				}
+				x.ExpiresAt, err = time.Parse(time.RFC3339, attr(n, "datetime"))
+				if err != nil {
+					return nil, errLayout
+				}
+			}
+		}
+		if x.Game == "" {
+			continue
+		}
+		if !validCode(x.Code) {
+			return nil, errLayout
+		}
+		recognized = true
+		if status == "active" {
+			items = append(items, x)
+		}
+	}
+	if !recognized {
+		return nil, errLayout
+	}
+	return items, nil
+}
+
+func listRewards(list *html.Node) string {
+	var rewards []string
+	for li := range list.ChildNodes() {
+		if li.Type == html.ElementNode && li.Data == "li" {
+			rewards = append(rewards, strings.ReplaceAll(text(li), "× ", "×"))
+		}
+	}
+	return clean(strings.Join(rewards, ", "))
 }
 
 func parseObelisk(game string, body []byte, _ time.Time) ([]Listing, error) {

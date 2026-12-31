@@ -57,7 +57,13 @@ export const Call={ByName:async(method,...args)=>{
   if(!method.startsWith("main.Desktop.")) throw Error(method);
   const name=method.split(".").pop();
   window.calls.push([name,...args]);
-  if(name==="Snapshot")return JSON.parse(JSON.stringify(window.model));
+  if(name==="Snapshot"){
+    const snapshot=JSON.parse(JSON.stringify(window.model));
+    for (const code of snapshot.codes) {
+      if (Date.parse(code.expiresAt)<=Date.now()) code.expired="Deadline passed";
+    }
+    return snapshot;
+  }
   if(name==="SetUsed")window.model.codes.find(c=>c.id===args[0]).usedAt=args[1]?new Date().toISOString():undefined;
   if(name==="SaveSettings")window.model.settings=args[0];
 }};
@@ -130,6 +136,19 @@ for (const engine of [chromium,webkit]) {
     await fits();
     await shot('small');
     await page.fill('#query','verylong');
+    await fits();
+    // Let a deadline elapse offline. Only the local Snapshot may be polled.
+    await page.evaluate(()=>{
+      window.calls=[];
+      window.model.codes.find(c=>c.game==='miner').expiresAt=new Date(Date.now()+650).toISOString();
+      for (const site of window.model.sites) window.model.health[site.id]={error:'Timed out'};
+      window.dispatchEvent(new Event('library:changed'));
+    });
+    await page.waitForSelector('.expiry .soon');
+    await page.waitForSelector('#empty');
+    assert.equal(await page.evaluate(()=>window.calls.some(([name])=>name==='Refresh')),false);
+    await page.click('[data-tab="expired"]');
+    assert.equal(await page.locator('.token').count(),2);
     await fits();
     await page.setViewportSize({width:680,height:660});
     await page.emulateMedia({colorScheme:'light'});

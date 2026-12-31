@@ -87,6 +87,8 @@ type Entry struct {
 type evidence struct {
 	Feed         bool      `json:"feed,omitempty"`
 	Expired      bool      `json:"expired,omitempty"`
+	ExpiresAt    time.Time `json:"expiresAt,omitzero"`
+	Rewards      string    `json:"rewards,omitempty"`
 	MissingSince time.Time `json:"missingSince,omitzero"`
 	Removed      bool      `json:"removed,omitempty"`
 }
@@ -132,21 +134,25 @@ type state struct {
 }
 
 func load(path string) (state, bool, error) {
-	s := state{Settings: Defaults(), Records: map[string]record{}, Health: map[string]Health{}}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		s.Version = 1
-		return s, true, nil
+		return state{Version: 1, Settings: Defaults(), Records: map[string]record{}, Health: map[string]Health{}}, true, nil
 	}
 	if err != nil {
 		return state{}, false, err
 	}
+	var s state
 	if err = json.Unmarshal(data, &s); err != nil {
 		return state{}, false, fmt.Errorf("read saved data: %w", err)
 	}
-	if s.Version != 1 || s.Health == nil || s.Records == nil {
+	if s.Version != 1 || s.Health == nil || s.Records == nil || s.Settings.Games == nil || s.Settings.Sources == nil {
 		return state{}, false, errors.New("unsupported or incomplete saved data")
 	}
+	// Apply the defaults for new catalog entries without resetting opt-outs.
+	p := Defaults()
+	maps.Copy(p.Games, s.Settings.Games)
+	maps.Copy(p.Sources, s.Settings.Sources)
+	s.Settings.Games, s.Settings.Sources = p.Games, p.Sources
 	for id, r := range s.Records {
 		if r.ID != id || idFor(r.Game, r.Code) != id || len(r.Evidence) == 0 {
 			return state{}, false, errors.New("invalid saved code")
@@ -187,7 +193,7 @@ func (s state) copy() state {
 	return s
 }
 
-func (s *state) observe(site source.Site, x source.Listing, now time.Time, preferred bool) string {
+func (s *state) observe(site source.Site, x source.Listing, now time.Time) {
 	id := idFor(x.Game, x.Code)
 	r, exists := s.Records[id]
 	if !exists {
@@ -197,13 +203,42 @@ func (s *state) observe(site source.Site, x source.Listing, now time.Time, prefe
 	if !slices.Contains(r.Sources, site.ID) {
 		r.Sources = append(slices.Clone(r.Sources), site.ID)
 	}
-	if r.Rewards == "" || (preferred && x.Rewards != "") {
+	if r.Rewards == "" {
 		r.Rewards = x.Rewards
 	}
-	if !x.ExpiresAt.IsZero() {
+	if r.ExpiresAt.IsZero() && !x.ExpiresAt.IsZero() {
 		r.ExpiresAt = x.ExpiresAt.UTC()
 	}
-	r.Evidence[site.ID] = evidence{Feed: site.Kind == "RSS", Expired: x.Expired}
+	e := evidence{Feed: site.Kind == "RSS", Expired: x.Expired, Rewards: x.Rewards, ExpiresAt: x.ExpiresAt.UTC()}
+	if e.ExpiresAt.IsZero() {
+		e.ExpiresAt = r.Evidence[site.ID].ExpiresAt
+	}
+	r.Evidence[site.ID] = e
 	s.Records[id] = r
-	return id
+}
+
+// Consider cached and freshly fetched listings together. Prefer the first
+// active source's reward text and the earliest reported deadline. If no
+// current source has details, keep the last known values for the archive.
+func (r *record) reconcile() {
+	var deadline time.Time
+	var rewards string
+	for _, site := range source.Sites {
+		e, ok := r.Evidence[site.ID]
+		if !ok || e.Expired || e.Removed {
+			continue
+		}
+		if rewards == "" {
+			rewards = e.Rewards
+		}
+		if !e.ExpiresAt.IsZero() && (deadline.IsZero() || e.ExpiresAt.Before(deadline)) {
+			deadline = e.ExpiresAt
+		}
+	}
+	if rewards != "" {
+		r.Rewards = rewards
+	}
+	if !deadline.IsZero() {
+		r.ExpiresAt = deadline
+	}
 }

@@ -100,6 +100,36 @@ func TestMissingEvidence(t *testing.T) {
 	}
 }
 
+func TestCachedDeadlineAndRewards(t *testing.T) {
+	s := library()
+	id := idFor(promo.Game, promo.Code)
+	a, b := promo, promo
+	a.ExpiresAt = now.Add(2 * time.Hour)
+	b.ExpiresAt = a.ExpiresAt.Add(59 * time.Second)
+	b.Rewards = "some gems"
+	feed := site("gachafans")
+	found := s.merge([]source.Result{batch(other, a), batch(feed, b)}, now)
+	if len(s.alerts(now, found)) != 1 {
+		t.Fatal("expected a grouped discovery")
+	}
+	for _, update := range [][]source.Result{
+		{{Site: other, Unchanged: true}, batch(feed, b)},
+		{batch(other, a), {Site: feed, Unchanged: true}},
+		{{Site: other, Err: errors.New("offline")}, batch(feed, b)},
+	} {
+		s.merge(update, now)
+		r := s.Records[id]
+		if !r.ExpiresAt.Equal(a.ExpiresAt) || r.Rewards != a.Rewards || len(s.alerts(now, nil)) != 0 {
+			t.Fatal("unstable details", r)
+		}
+	}
+	a.ExpiresAt = b.ExpiresAt
+	s.merge([]source.Result{batch(other, a)}, now)
+	if !s.Records[id].ExpiresAt.Equal(b.ExpiresAt) || len(s.alerts(now, nil)) != 0 {
+		t.Fatal("a rounding change caused another reminder")
+	}
+}
+
 func TestFeedAndDisabledGames(t *testing.T) {
 	s := library()
 	feed := site("steam-wuwa")
@@ -229,6 +259,28 @@ func TestFailedWriteDoesNotPublish(t *testing.T) {
 	}
 }
 
+func TestIncompleteFileAndNewSources(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	for _, raw := range []string{`{"version":1}`, `{"version":1,"health":{},"records":{}}`} {
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := Open(path, nil); err == nil {
+			t.Fatal("accepted incomplete state", raw)
+		}
+	}
+	s := library()
+	delete(s.Settings.Sources, "gachafans")
+	s.Settings.Sources["tooltip"] = false
+	if err := save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	tr, first, err := Open(path, nil)
+	if err != nil || first || !tr.Settings().Sources["gachafans"] || tr.Settings().Sources["tooltip"] {
+		t.Fatal("lost source preferences during catalog update", err)
+	}
+}
+
 func TestScanDoesNotOverwriteEdits(t *testing.T) {
 	tr, _, _ := Open(filepath.Join(t.TempDir(), "state.json"), fake(simple))
 	tr.scan(t.Context(), nothing)
@@ -300,5 +352,38 @@ func TestSchedule(t *testing.T) {
 		}
 		cancel()
 		synctest.Wait()
+	})
+}
+
+func TestNotificationPromptDoesNotBlockChecks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	synctest.Test(t, func(t *testing.T) {
+		checks := 0
+		f := fake(func(ctx context.Context, sites []source.Site, c map[string]source.Cache) []source.Result {
+			checks++
+			return simple(ctx, sites, c)
+		})
+		tr, _, err := Open(path, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		permission := make(chan struct{})
+		go tr.Run(ctx, nothing, func(a Alert) error { <-permission; return errors.New("notifications denied") })
+		synctest.Wait()
+		tr.Refresh()
+		synctest.Wait()
+		if checks != 2 {
+			t.Fatal("blocked refresh", checks)
+		}
+		close(permission)
+		synctest.Wait()
+		if tr.Snapshot().NotificationError == "" {
+			t.Fatal("missing permission error")
+		}
+		if !tr.ReportNotification(nil) || tr.Snapshot().NotificationError != "" {
+			t.Fatal("permission warning persisted after successful test")
+		}
 	})
 }
