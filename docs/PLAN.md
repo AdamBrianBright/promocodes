@@ -21,11 +21,15 @@ Inspect unauthenticated HTTPS responses, access rules, content structure and emp
 | Girls' Frontline 2: Exilium | [Pocket Gamer](https://www.pocketgamer.com/gfl2-exilium/codes/), [Steam](https://store.steampowered.com/feeds/news/app/3308670/?l=english) | Retain Haoplay and Darkwinter notes |
 | Silver Palace | [Beebom](https://beebom.com/silver-palace-codes/), [Tooltip](https://tooltip.gg/gacha-games/codes/) | Mixed case and expired lists |
 | Wuthering Waves | [Open Gacha Codes](https://api.ennead.cc/codes/wuwa), [Tooltip](https://tooltip.gg/gacha-games/codes/), [Steam](https://store.steampowered.com/feeds/news/app/3513350/?l=english) | No codes in unrelated patch notes |
-| Blue Archive | [Beebom](https://beebom.com/blue-archive-codes/), [Steam](https://store.steampowered.com/feeds/news/app/3557620/?l=english) | Explicit expired section |
-| Reverse: 1999 | [Pocket Gamer](https://www.pocketgamer.com/reverse-1999-rpg/codes/), [Steam](https://store.steampowered.com/feeds/news/app/3092660/?l=english) | Ignore redemption instructions |
-| Idle Obelisk Miner | [Beebom](https://beebom.com/idle-obelisk-miner-codes/) | Support long alphabetic codes |
+| Blue Archive | [BlueArchive.gg RSS](https://bluearchive.gg/feed/), [Beebom](https://beebom.com/blue-archive-codes/), [Steam](https://store.steampowered.com/feeds/news/app/3557620/?l=english) | Explicit expired section |
+| Reverse: 1999 | [Pocket Tactics](https://www.pockettactics.com/reverse-1999/codes), [Steam](https://store.steampowered.com/feeds/news/app/3092660/?l=english) | Ignore redemption instructions |
+| Idle Obelisk Miner | [Obelisk Guide](https://obeliskguide.com/codes), [Beebom](https://beebom.com/idle-obelisk-miner-codes/) | Support long alphabetic codes |
 
 [Open Gacha Codes](https://github.com/torikushiii/OpenGachaCodes/blob/main/README.md) lists active codes and rewards. Its response has no required expiration field. Tooltip's combined HTML has game-specific sections and optional offset-aware timestamps. A Steam announcement feed can have no code for weeks. Parse only explicitly labelled redeem codes in recent items. Treat disappearance from a rolling feed differently from removal from a maintained active list. Skip ambiguous dates and report that the deadline is unknown. Reject unexpected schemas before they affect existing records. Recheck sources when a layout changes.
+
+### Findings from the first live run
+
+All 22 endpoints returned usable responses on December 31, 2026. Six records included exact deadlines. Support two-letter mining codes and timestamps with and without seconds. Prefer the smaller active list from Pocket Tactics for Reverse because the alternative guide mixed hundreds of older entries into the active list. Keep the extra Beebom lists for Blue Archive, Idle Obelisk Miner, Silver Palace and Neverness to Everness available as opt-in fallbacks. Some entries in those lists conflicted with dated notices or more selective sources. Steam announcements supplement the other sources and can return zero matches. For Blue Archive, read the regular news feed and extract coupon table rows and UTC deadlines.
 
 ## 2. Establish the data model and scanner
 
