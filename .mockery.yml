@@ -1,0 +1,10 @@
+template: testify
+force-file-write: true
+dir: '{{.InterfaceDir}}'
+filename: mock_scanner_test.go
+pkgname: '{{.SrcPackageName}}'
+structname: 'Mock{{.InterfaceName}}'
+packages:
+  github.com/AdamBrianBright/promocodes/internal/tracker:
+    interfaces:
+      Scanner:

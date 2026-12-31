@@ -250,6 +250,17 @@ func parseGuide(game string, body []byte, _ time.Time) ([]Listing, error) {
 				active = strings.Contains(label, "new reverse: 1999 codes") || strings.HasPrefix(label, "active reverse: 1999 codes")
 			case "gfl2":
 				active = strings.HasPrefix(label, "active girls frontline 2") && heading
+				// Pocket Gamer uses a plain line after this heading and
+				// mixes vertical bars with a standalone capital I.
+				if label == "expired" && n.NextSibling != nil && n.NextSibling.Type == html.TextNode {
+					line := strings.ReplaceAll(n.NextSibling.Data, " I ", "|")
+					for part := range strings.SplitSeq(line, "|") {
+						code := strings.TrimSpace(part)
+						if validCode(code) && code == strings.ToUpper(code) {
+							items = append(items, Listing{Game: game, Code: code, Expired: true})
+						}
+					}
+				}
 			default:
 				active = strings.HasPrefix(label, "all new ") && heading
 			}
@@ -277,7 +288,11 @@ func parseGuide(game string, body []byte, _ time.Time) ([]Listing, error) {
 					return nil, errLayout
 				}
 				recognized = true
-				items = append(items, Listing{Game: game, Code: m[1], Rewards: clean(newLabel.ReplaceAllString(m[2]+m[3], ""))})
+				reward := clean(newLabel.ReplaceAllString(m[2]+m[3], ""))
+				if strings.EqualFold(reward, "rewards") {
+					reward = ""
+				}
+				items = append(items, Listing{Game: game, Code: m[1], Rewards: reward})
 			}
 			active, expired = false, false
 		}

@@ -3,15 +3,16 @@ package tracker
 import (
 	"context"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/AdamBrianBright/promocodes/internal/source"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 var (
@@ -40,34 +41,30 @@ func library() state {
 
 func TestMerge(t *testing.T) {
 	s := library()
-	a := promo
+	a, b, c, d := promo, promo, promo, promo
 	a.ExpiresAt = now.Add(time.Hour)
-	b := promo
-	b.Code = "REALCASE"
-	b.Rewards = "less detail"
-	c := promo
+	b.Code, b.Rewards = "REALCASE", "less detail"
 	c.Game = "wuwa"
-	d := promo
-	d.Code = "PAST"
-	d.Expired = true
+	d.Code, d.Expired = "PAST", true
 	input := []source.Result{batch(other, a, c), batch(api, b, d)}
+
 	found := s.merge(input, now)
-	if len(found) != 2 || len(s.Records) != 3 {
-		t.Fatal(found)
-	}
+	require.Len(t, found, 2)
+	require.Len(t, s.Records, 3)
 	r := s.Records["genshin:REALCASE"]
-	if r.Rewards != promo.Rewards || r.Code != promo.Code || len(r.Sources) != 2 || r.expiry(now) != "" || r.expiry(a.ExpiresAt) == "" {
-		t.Fatal(r)
-	}
-	if alerts := s.alerts(now, found); len(alerts) != 1 || !strings.Contains(alerts[0].Body, "RealCase") || !strings.Contains(alerts[0].Body, "Expires") {
-		t.Fatal(alerts)
-	}
-	if got := s.alerts(now, s.merge(input, now)); len(got) != 0 {
-		t.Fatal(got)
-	}
-	if s.Records["genshin:PAST"].expiry(now) == "" {
-		t.Fatal("inactive entry visible")
-	}
+	assert.Equal(t, promo.Rewards, r.Rewards)
+	assert.Equal(t, promo.Code, r.Code)
+	assert.ElementsMatch(t, []string{other.ID, api.ID}, r.Sources)
+	assert.Empty(t, r.expiry(now))
+	assert.Equal(t, "Deadline passed", r.expiry(a.ExpiresAt))
+	assert.Equal(t, "Reported expired", s.Records["genshin:PAST"].expiry(now))
+
+	alerts := s.alerts(now, found)
+	require.Len(t, alerts, 1)
+	assert.Equal(t, "2 new codes", alerts[0].Title)
+	assert.Contains(t, alerts[0].Body, "RealCase")
+	assert.Contains(t, alerts[0].Body, "Expires")
+	assert.Empty(t, s.alerts(now, s.merge(input, now)))
 }
 
 func TestMissingEvidence(t *testing.T) {
@@ -78,26 +75,22 @@ func TestMissingEvidence(t *testing.T) {
 	s.merge([]source.Result{batch(api)}, now)
 	failed := source.Result{Site: api, Err: errors.New("offline")}
 	s.merge([]source.Result{failed}, now.Add(2*time.Hour))
-	if s.Records[id].expiry(now) != "" || s.Health[api.ID].Error == "" || !s.Health[api.ID].Success.Equal(now) {
-		t.Fatal(s)
-	}
+	assert.Empty(t, s.Records[id].expiry(now))
+	assert.Equal(t, "offline", s.Health[api.ID].Error)
+	assert.Equal(t, now, s.Health[api.ID].Success)
+
 	s.merge([]source.Result{{Site: api, Unchanged: true}}, now.Add(3*time.Hour))
-	if s.Records[id].expiry(now) != "No longer listed" || before.Records[id].expiry(now) != "" {
-		t.Fatal("bad removal or mutated previous state")
-	}
-	if len(s.merge([]source.Result{batch(api, promo)}, now)) != 0 || s.Records[id].expiry(now) != "" {
-		t.Fatal("reappearing code should be restored quietly")
-	}
+	assert.Equal(t, "No longer listed", s.Records[id].expiry(now))
+	assert.Empty(t, before.Records[id].expiry(now), "previous state must be independent")
+	assert.Empty(t, s.merge([]source.Result{batch(api, promo)}, now), "reappearing codes are restored quietly")
+	assert.Empty(t, s.Records[id].expiry(now))
+
 	expired := promo
 	expired.Expired = true
 	s.merge([]source.Result{batch(api, expired)}, now)
-	if s.Records[id].expiry(now) != "Reported expired" {
-		t.Fatal(s)
-	}
+	assert.Equal(t, "Reported expired", s.Records[id].expiry(now))
 	s.merge([]source.Result{batch(other, promo)}, now)
-	if s.Records[id].expiry(now) != "" {
-		t.Fatal("still listed elsewhere")
-	}
+	assert.Empty(t, s.Records[id].expiry(now), "still listed elsewhere")
 }
 
 func TestCachedDeadlineAndRewards(t *testing.T) {
@@ -109,9 +102,7 @@ func TestCachedDeadlineAndRewards(t *testing.T) {
 	b.Rewards = "some gems"
 	feed := site("gachafans")
 	found := s.merge([]source.Result{batch(other, a), batch(feed, b)}, now)
-	if len(s.alerts(now, found)) != 1 {
-		t.Fatal("expected a grouped discovery")
-	}
+	require.Len(t, s.alerts(now, found), 1)
 	for _, update := range [][]source.Result{
 		{{Site: other, Unchanged: true}, batch(feed, b)},
 		{batch(other, a), {Site: feed, Unchanged: true}},
@@ -119,15 +110,14 @@ func TestCachedDeadlineAndRewards(t *testing.T) {
 	} {
 		s.merge(update, now)
 		r := s.Records[id]
-		if !r.ExpiresAt.Equal(a.ExpiresAt) || r.Rewards != a.Rewards || len(s.alerts(now, nil)) != 0 {
-			t.Fatal("unstable details", r)
-		}
+		assert.Equal(t, a.ExpiresAt, r.ExpiresAt)
+		assert.Equal(t, a.Rewards, r.Rewards)
+		assert.Empty(t, s.alerts(now, nil))
 	}
 	a.ExpiresAt = b.ExpiresAt
 	s.merge([]source.Result{batch(other, a)}, now)
-	if !s.Records[id].ExpiresAt.Equal(b.ExpiresAt) || len(s.alerts(now, nil)) != 0 {
-		t.Fatal("a rounding change caused another reminder")
-	}
+	assert.Equal(t, b.ExpiresAt, s.Records[id].ExpiresAt)
+	assert.Empty(t, s.alerts(now, nil), "a rounding change must not send another reminder")
 }
 
 func TestFeedAndDisabledGames(t *testing.T) {
@@ -139,9 +129,9 @@ func TestFeedAndDisabledGames(t *testing.T) {
 	s.merge([]source.Result{batch(other, promo), batch(feed, x)}, now)
 	s.merge([]source.Result{batch(feed)}, now)
 	s.merge([]source.Result{batch(feed)}, now.Add(time.Hour))
-	if len(s.Records) != 1 || s.Records["wuwa:REALCASE"].expiry(now) != "" {
-		t.Fatal(s)
-	}
+	require.Len(t, s.Records, 1)
+	require.Contains(t, s.Records, "wuwa:REALCASE")
+	assert.Empty(t, s.Records["wuwa:REALCASE"].expiry(now))
 }
 
 func TestReminderRules(t *testing.T) {
@@ -149,241 +139,248 @@ func TestReminderRules(t *testing.T) {
 	x := promo
 	x.ExpiresAt = now.Add(25 * time.Hour)
 	input := []source.Result{batch(api, x)}
-	if len(s.alerts(now, s.merge(input, now))) != 1 || len(s.alerts(now, nil)) != 0 {
-		t.Fatal("early reminder")
-	}
+	require.Len(t, s.alerts(now, s.merge(input, now)), 1)
+	assert.Empty(t, s.alerts(now, nil), "early reminder")
 	at := now.Add(time.Hour)
 	s.Settings.Notifications = false
-	if len(s.alerts(at, nil)) != 0 {
-		t.Fatal("notifications muted")
-	}
+	assert.Empty(t, s.alerts(at, nil), "notifications muted")
 	s.Settings.Notifications = true
 	s.Settings.Reminders = false
-	if len(s.alerts(at, nil)) != 0 {
-		t.Fatal("reminders muted")
-	}
+	assert.Empty(t, s.alerts(at, nil), "reminders muted")
 	s.Settings.Reminders = true
-	if len(s.alerts(at, nil)) != 1 || len(s.alerts(at, nil)) != 0 {
-		t.Fatal("expected one reminder")
-	}
+	assert.Len(t, s.alerts(at, nil), 1)
+	assert.Empty(t, s.alerts(at, nil))
+
 	x.ExpiresAt = at.Add(time.Hour)
 	s.merge([]source.Result{batch(api, x)}, at)
 	id := idFor(x.Game, x.Code)
 	r := s.Records[id]
 	r.UsedAt = at
 	s.Records[id] = r
-	if len(s.alerts(at, nil)) != 0 {
-		t.Fatal("reminded about used code")
-	}
+	assert.Empty(t, s.alerts(at, nil), "used code")
 	r.UsedAt = time.Time{}
 	s.Records[id] = r
-	if len(s.alerts(at, nil)) != 1 || len(s.alerts(x.ExpiresAt, nil)) != 0 {
-		t.Fatal("rescheduled deadline")
-	}
+	assert.Len(t, s.alerts(at, nil), 1, "rescheduled deadline")
+	assert.Empty(t, s.alerts(x.ExpiresAt, nil))
 }
 
-type fake func(context.Context, []source.Site, map[string]source.Cache) []source.Result
+func expectScan(scanner *MockScanner) *MockScanner_Scan_Call {
+	return scanner.EXPECT().Scan(mock.Anything, mock.Anything, mock.Anything)
+}
 
-func (f fake) Scan(ctx context.Context, s []source.Site, c map[string]source.Cache) []source.Result {
-	return f(ctx, s, c)
+func openNew(t *testing.T, path string, scanner Scanner) *Tracker {
+	t.Helper()
+	tr, first, err := Open(path, scanner)
+	require.NoError(t, err)
+	require.True(t, first)
+	return tr
 }
-func simple(context.Context, []source.Site, map[string]source.Cache) []source.Result {
-	return []source.Result{batch(api, promo)}
-}
+
 func nothing() {}
 
 func TestPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	tr, first, err := Open(path, fake(simple))
-	if err != nil || !first {
-		t.Fatal(err)
-	}
-	if len(tr.scan(t.Context(), nothing)) != 1 {
-		t.Fatal(tr.Snapshot())
-	}
+	scanner := NewMockScanner(t)
+	expectScan(scanner).Return([]source.Result{batch(api, promo)}).Twice()
+	tr := openNew(t, path, scanner)
+	require.Len(t, tr.scan(t.Context(), nothing), 1)
 	id := idFor(promo.Game, promo.Code)
-	if err = tr.SetUsed(id, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, tr.SetUsed(id, true))
 	p := tr.Settings()
 	p.Notifications = false
 	p.Minutes = 120
-	if err = tr.Configure(p); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, tr.Configure(p))
 	p.Games["genshin"] = false
-	if !tr.Settings().Games["genshin"] {
-		t.Fatal("leaked settings map")
-	}
-	tr, first, err = Open(path, fake(simple))
-	if err != nil || first {
-		t.Fatal(err)
-	}
-	if len(tr.scan(t.Context(), nothing)) != 0 || tr.Snapshot().Codes[0].UsedAt.IsZero() || tr.Settings().Minutes != 120 || tr.Settings().Notifications {
-		t.Fatal(tr.Snapshot())
-	}
-	if err = tr.SetUsed(id, false); err != nil || !tr.Snapshot().Codes[0].UsedAt.IsZero() {
-		t.Fatal(err)
-	}
-	if err = tr.SetUsed("unknown", true); err == nil {
-		t.Fatal("accepted invalid id")
-	}
+	assert.True(t, tr.Settings().Games["genshin"], "settings must own their maps")
+
+	tr, first, err := Open(path, scanner)
+	require.NoError(t, err)
+	assert.False(t, first)
+	assert.Empty(t, tr.scan(t.Context(), nothing))
+	snap := tr.Snapshot()
+	require.Len(t, snap.Codes, 1)
+	assert.NotZero(t, snap.Codes[0].UsedAt)
+	assert.Equal(t, 120, tr.Settings().Minutes)
+	assert.False(t, tr.Settings().Notifications)
+	require.NoError(t, tr.SetUsed(id, false))
+	assert.Zero(t, tr.Snapshot().Codes[0].UsedAt)
+	assert.Error(t, tr.SetUsed("unknown", true))
 	p.Minutes = 0
-	if tr.Configure(p) == nil {
-		t.Fatal("accepted invalid interval")
-	}
+	assert.Error(t, tr.Configure(p))
 	p.Minutes = 30
-	if err = tr.Configure(p); err != nil || len(tr.Snapshot().Codes) != 0 {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(path, []byte("broken"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err = Open(path, nil); err == nil {
-		t.Fatal("accepted corrupt file")
-	}
-	data, _ := os.ReadFile(path)
-	if string(data) != "broken" {
-		t.Fatal("clobbered state")
-	}
+	require.NoError(t, tr.Configure(p))
+	assert.Empty(t, tr.Snapshot().Codes, "disabled game")
+
+	require.NoError(t, os.WriteFile(path, []byte("broken"), 0600))
+	_, _, err = Open(path, nil)
+	require.Error(t, err)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "broken", string(data), "corrupt state must be left intact")
 }
 
 func TestFailedWriteDoesNotPublish(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	tr, _, _ := Open(path, fake(simple))
-	if err := os.Mkdir(path, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if got := tr.scan(t.Context(), nothing); len(got) > 0 || len(tr.Snapshot().Codes) > 0 || tr.Snapshot().Error == "" {
-		t.Fatal(got)
-	}
+	scanner := NewMockScanner(t)
+	expectScan(scanner).Return([]source.Result{batch(api, promo)}).Once()
+	tr := openNew(t, path, scanner)
+	require.NoError(t, os.Mkdir(path, 0700))
+	assert.Empty(t, tr.scan(t.Context(), nothing))
+	snap := tr.Snapshot()
+	assert.Empty(t, snap.Codes)
+	assert.Contains(t, snap.Error, "Could not save your library")
 }
 
 func TestIncompleteFileAndNewSources(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	for _, raw := range []string{`{"version":1}`, `{"version":1,"health":{},"records":{}}`} {
-		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := Open(path, nil); err == nil {
-			t.Fatal("accepted incomplete state", raw)
-		}
+		require.NoError(t, os.WriteFile(path, []byte(raw), 0600))
+		_, _, err := Open(path, nil)
+		require.ErrorContains(t, err, "incomplete saved data")
 	}
 	s := library()
 	delete(s.Settings.Sources, "gachafans")
 	s.Settings.Sources["tooltip"] = false
-	if err := save(path, s); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, save(path, s))
 	tr, first, err := Open(path, nil)
-	if err != nil || first || !tr.Settings().Sources["gachafans"] || tr.Settings().Sources["tooltip"] {
-		t.Fatal("lost source preferences during catalog update", err)
-	}
+	require.NoError(t, err)
+	assert.False(t, first)
+	assert.True(t, tr.Settings().Sources["gachafans"])
+	assert.False(t, tr.Settings().Sources["tooltip"])
+}
+
+// Block the next scan inside the generated mock so that tests can change
+// the library before the response arrives.
+func pendingScan(t *testing.T, tr *Tracker, scanner *MockScanner, result source.Result, edit func(map[string]source.Cache)) []Alert {
+	t.Helper()
+	started := make(chan map[string]source.Cache)
+	release := make(chan struct{})
+	expectScan(scanner).Run(func(_ context.Context, _ []source.Site, cache map[string]source.Cache) {
+		started <- cache
+		<-release
+	}).Return([]source.Result{result}).Once()
+	done := make(chan []Alert, 1)
+	go func() { done <- tr.scan(t.Context(), nothing) }()
+	edit(<-started)
+	close(release)
+	return <-done
 }
 
 func TestScanDoesNotOverwriteEdits(t *testing.T) {
-	tr, _, _ := Open(filepath.Join(t.TempDir(), "state.json"), fake(simple))
+	scanner := NewMockScanner(t)
+	expectScan(scanner).Return([]source.Result{batch(api, promo)}).Once()
+	tr := openNew(t, filepath.Join(t.TempDir(), "state.json"), scanner)
 	tr.scan(t.Context(), nothing)
-	started, release := make(chan struct{}), make(chan struct{})
-	tr.scanner = fake(func(_ context.Context, _ []source.Site, c map[string]source.Cache) []source.Result {
-		if c[api.ID].ETag != "test" {
-			t.Error("missing validator")
-		}
-		close(started)
-		<-release
-		return []source.Result{batch(api, promo)}
+	alerts := pendingScan(t, tr, scanner, batch(api, promo), func(cache map[string]source.Cache) {
+		assert.Equal(t, "test", cache[api.ID].ETag)
+		assert.NoError(t, tr.SetUsed(idFor(promo.Game, promo.Code), true))
+		tr.Refresh()
 	})
-	done := make(chan struct{})
-	go func() { defer close(done); tr.scan(t.Context(), nothing) }()
-	<-started
-	if err := tr.SetUsed(idFor(promo.Game, promo.Code), true); err != nil {
-		t.Fatal(err)
-	}
-	tr.Refresh()
-	close(release)
-	<-done
-	if tr.Snapshot().Codes[0].UsedAt.IsZero() || len(tr.request) != 0 {
-		t.Fatal("scan lost use or queued another check")
-	}
+	assert.Empty(t, alerts)
+	require.Len(t, tr.Snapshot().Codes, 1)
+	assert.NotZero(t, tr.Snapshot().Codes[0].UsedAt)
+	assert.Empty(t, tr.request, "refresh should coalesce with the running scan")
+}
+
+func TestDisableDuringScan(t *testing.T) {
+	scanner := NewMockScanner(t)
+	tr := openNew(t, filepath.Join(t.TempDir(), "state.json"), scanner)
+	alerts := pendingScan(t, tr, scanner, batch(other, promo), func(map[string]source.Cache) {
+		p := tr.Settings()
+		p.Games["genshin"] = false
+		assert.NoError(t, tr.Configure(p))
+	})
+	assert.Empty(t, alerts)
+	assert.Empty(t, tr.data.Records, "late result from disabled game")
+	assert.Empty(t, tr.data.Health, "stale cache validators")
+	assert.Len(t, tr.request, 1, "scan using the new scope")
+}
+
+func TestReminderBetweenScans(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	synctest.Test(t, func(t *testing.T) {
+		x := promo
+		x.ExpiresAt = time.Now().Add(24*time.Hour + 30*time.Second)
+		scanner := NewMockScanner(t)
+		expectScan(scanner).Return([]source.Result{batch(api, x)}).Once()
+		tr := openNew(t, path, scanner)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		alerts := make(chan Alert, 4)
+		go tr.Run(ctx, nothing, func(a Alert) error { alerts <- a; return nil })
+		synctest.Wait()
+		require.Len(t, alerts, 1)
+		assert.Contains(t, (<-alerts).Title, "New code")
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		require.Len(t, alerts, 1, "one reminder without network activity")
+		assert.Contains(t, (<-alerts).Title, "expires soon")
+
+		reopened, _, err := Open(path, nil)
+		require.NoError(t, err)
+		assert.Empty(t, reopened.reminders(time.Now()), "no repeated reminder after restart")
+	})
 }
 
 func TestSchedule(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	synctest.Test(t, func(t *testing.T) {
-		checks, alerts := 0, 0
-		f := fake(func(ctx context.Context, sites []source.Site, c map[string]source.Cache) []source.Result {
-			checks++
-			if checks >= 3 && len(sites) != 0 {
-				t.Errorf("%d sites after disabling all", len(sites))
+		scanner := NewMockScanner(t)
+		active := mock.MatchedBy(func(sites []source.Site) bool {
+			for _, s := range sites {
+				if s.Optional {
+					return false
+				}
 			}
-			return simple(ctx, sites, c)
+			return len(sites) > 0
 		})
-		tr, _, err := Open(path, f)
-		if err != nil {
-			t.Fatal(err)
-		}
+		scanner.EXPECT().Scan(mock.Anything, active, mock.Anything).Return([]source.Result{batch(api, promo)}).Twice()
+		scanner.EXPECT().Scan(mock.Anything, []source.Site(nil), mock.Anything).Return(nil).Once()
+		tr := openNew(t, path, scanner)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		go tr.Run(ctx, nothing, func(a Alert) error { alerts++; return nil })
+		alerts := make(chan Alert, 4)
+		go tr.Run(ctx, nothing, func(a Alert) error { alerts <- a; return nil })
 		synctest.Wait()
-		if checks != 1 || alerts != 1 {
-			t.Fatal(checks, alerts)
-		}
+		scanner.AssertNumberOfCalls(t, "Scan", 1)
+		assert.Len(t, alerts, 1)
 		p := tr.Settings()
 		p.Minutes = 15
-		if err = tr.Configure(p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, tr.Configure(p))
 		synctest.Wait()
 		time.Sleep(15 * time.Minute)
 		synctest.Wait()
-		if checks != 2 || alerts != 1 {
-			t.Fatal(checks, alerts)
-		}
+		scanner.AssertNumberOfCalls(t, "Scan", 2)
+		assert.Len(t, alerts, 1, "repeated check should stay quiet")
 		for id := range p.Games {
 			p.Games[id] = false
 		}
-		if err = tr.Configure(p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, tr.Configure(p))
 		synctest.Wait()
-		if checks != 3 || !maps.Equal(tr.Settings().Games, p.Games) {
-			t.Fatal(checks)
-		}
-		cancel()
-		synctest.Wait()
+		scanner.AssertNumberOfCalls(t, "Scan", 3)
+		assert.Equal(t, p.Games, tr.Settings().Games)
+		assert.Empty(t, tr.Snapshot().Codes)
 	})
 }
 
 func TestNotificationPromptDoesNotBlockChecks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	synctest.Test(t, func(t *testing.T) {
-		checks := 0
-		f := fake(func(ctx context.Context, sites []source.Site, c map[string]source.Cache) []source.Result {
-			checks++
-			return simple(ctx, sites, c)
-		})
-		tr, _, err := Open(path, f)
-		if err != nil {
-			t.Fatal(err)
-		}
+		scanner := NewMockScanner(t)
+		expectScan(scanner).Return([]source.Result{batch(api, promo)}).Twice()
+		tr := openNew(t, path, scanner)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		permission := make(chan struct{})
-		go tr.Run(ctx, nothing, func(a Alert) error { <-permission; return errors.New("notifications denied") })
+		go tr.Run(ctx, nothing, func(Alert) error { <-permission; return errors.New("notifications denied") })
 		synctest.Wait()
 		tr.Refresh()
 		synctest.Wait()
-		if checks != 2 {
-			t.Fatal("blocked refresh", checks)
-		}
+		scanner.AssertNumberOfCalls(t, "Scan", 2)
 		close(permission)
 		synctest.Wait()
-		if tr.Snapshot().NotificationError == "" {
-			t.Fatal("missing permission error")
-		}
-		if !tr.ReportNotification(nil) || tr.Snapshot().NotificationError != "" {
-			t.Fatal("permission warning persisted after successful test")
-		}
+		assert.Equal(t, "notifications denied", tr.Snapshot().NotificationError)
+		assert.True(t, tr.ReportNotification(nil))
+		assert.Empty(t, tr.Snapshot().NotificationError, "permission warning persisted after successful test")
 	})
 }
