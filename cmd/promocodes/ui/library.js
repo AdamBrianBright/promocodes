@@ -55,7 +55,9 @@ function compare(a, b) {
     if (tab === 'expired') diff *= -1;
   }
   if (order === 'code') diff = a.code.localeCompare(b.code);
-  if (order === 'found') diff = Date.parse(b.found) - Date.parse(a.found);
+  if (order === 'found') {
+    diff = tab === 'used' ? Date.parse(b.usedAt) - Date.parse(a.usedAt) : Date.parse(b.found) - Date.parse(a.found);
+  }
   if (diff) return reverse ? -diff : diff;
   if (tab === 'used') {
     const used = Date.parse(b.usedAt) - Date.parse(a.usedAt);
@@ -120,12 +122,16 @@ function expiry(c) {
   } else if (c.expiresAt) {
     const ms = Date.parse(c.expiresAt) - Date.now();
     const label = el('strong');
+    const minutes = Math.max(1, Math.ceil(ms / 60000));
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
     if (ms <= 86400000) {
       label.className = 'soon';
-      const minutes = Math.max(1, Math.ceil(ms / 60000));
-      label.append(icon('clock'), minutes < 60 ? minutes + ' min left' : Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm left');
+      label.append(icon('clock'), minutes < 60 ? minutes + ' min left' : hours + 'h ' + minutes % 60 + 'm left');
+    } else if (days < 7) {
+      label.textContent = days + 'd ' + hours % 24 + 'h left';
     } else {
-      label.textContent = Math.ceil(ms / 86400000) + ' days left';
+      label.textContent = days + ' days left';
     }
     cell.append(label);
   } else {
@@ -282,6 +288,8 @@ $('#order').onchange = e => setOrder(e.target.value,false);
 for (const b of $$('[data-sort]')) b.onclick = () => setOrder(b.dataset.sort,true);
 for (const b of $$('[data-tab]')) b.onclick = () => {
   tab = b.dataset.tab;
+  $('#order option[value=found]').textContent = tab === 'used' ? 'Recently used' : 'Newest first';
+  $('#order option[value=expiry]').textContent = tab === 'expired' ? 'Latest expiry' : 'Expiring first';
   $('#query').value = '';
   setOrder(tab === 'used' ? 'found' : 'expiry',false);
 };

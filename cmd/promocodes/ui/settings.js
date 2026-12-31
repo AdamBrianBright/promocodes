@@ -8,6 +8,7 @@ function navigate(target) {
   for (const b of $$('[data-page]')) b.setAttribute('aria-pressed', b.dataset.page === page);
   for (const section of $$('section')) section.hidden = section.id !== page;
   $('main').scrollTop = 0;
+  if (page === 'games' && data) drawGames();
   if (page === 'sources' && data) drawSources();
 }
 
@@ -88,7 +89,6 @@ function drawSources() {
     const label = option(s.id,prefs.sources,title,'',null,() => {
       top.firstChild.textContent = sites.filter(s => prefs.sources[s.id]).length + ' of ' + sites.length + ' enabled';
       status();
-      drawGames();
     });
     const text = label.firstChild;
     const head = el('span','site-name',s.name);
@@ -126,7 +126,6 @@ async function start() {
     $('#error').hidden = true;
     $('#version').textContent = 'Promocodes · ' + data.version;
     general();
-    drawGames();
     navigate(data.page);
     $('#save').disabled = false;
   } catch (err) { failure(err); }

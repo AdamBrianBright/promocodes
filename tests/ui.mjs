@@ -100,6 +100,7 @@ for (const engine of [chromium,webkit]) {
     await shot('library');
     assert.equal(await page.locator('.token').count(),13);
     assert.equal(await page.locator('.expired').count(),0);
+    assert.match(await page.locator('.entry').filter({hasText:'NEWHOLLOW'}).locator('.expiry strong').textContent(),/^2d 1[12]h left$/);
     await page.getByLabel('Copy WINTERGIFT').click();
     await callWasMade('CopyCode','genshin:WINTERGIFT');
     await page.getByLabel('Mark WINTERGIFT as used').click();
@@ -108,6 +109,7 @@ for (const engine of [chromium,webkit]) {
     await page.click('#toast .undo');
     await page.waitForSelector('[aria-label="Copy WINTERGIFT"]');
     await page.click('[data-tab="used"]');
+    assert.equal(await page.locator('#order option:checked').textContent(),'Recently used');
     assert.equal(await page.locator('.token').textContent(),'USEDBEFORE');
     await page.click('.use');
     await page.waitForSelector('#empty');
@@ -171,7 +173,12 @@ for (const engine of [chromium,webkit]) {
     await page.setViewportSize({width:550,height:475});
     await fits();
     await shot('sources');
-    await page.click('.site input');
+    await page.getByLabel('Disable all sources').click();
+    await page.click('[data-page=games]');
+    assert.equal(await page.locator('#games .option small.problem').count(),12);
+    await page.click('[data-page=sources]');
+    await page.getByLabel('Enable all sources').click();
+    await page.getByRole('switch',{name:/Tooltip\.GG/}).click();
     await page.click('#save');
     await callWasMade('HideSettings');
     const p = await page.evaluate(()=>window.model.settings);
@@ -179,6 +186,7 @@ for (const engine of [chromium,webkit]) {
     assert.equal(p.notifications,false);
     assert.equal(p.games.endfield,false);
     assert.equal(p.sources.backup,true);
+    assert.equal(p.sources.tooltip,false);
     assert.deepEqual(errors,[]);
     console.log(engine.name(), 'library, archives, search, settings and layout passed');
   } finally { await browser.close(); }

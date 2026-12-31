@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -22,6 +23,12 @@ import (
 // Run on the main thread in an interactive desktop session. Probe the actual
 // production runtime, both webviews, event delivery and the saved Go state.
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--second-instance" {
+		// On success the Wails single-instance manager forwards the launch
+		// to the running app and exits before creating another window.
+		application.New(application.Options{Name: "Promocodes", SingleInstance: &application.SingleInstanceOptions{UniqueID: os.Args[2]}})
+		log.Fatal("second launch did not find the existing instance")
+	}
 	windowsCI := slices.Contains(os.Args[1:], "--windows-ci")
 	if windowsCI {
 		// Exercise machine integration only on a fresh, disposable runner.
@@ -63,7 +70,8 @@ func main() {
 		}
 		files[name] = &fstest.MapFile{Data: data}
 	}
-	d := newDesktop(files, t, windowsCI, fmt.Sprintf("promocodes-smoke-%d", os.Getpid()))
+	instanceID := fmt.Sprintf("promocodes-smoke-%d", os.Getpid())
+	d := newDesktop(files, t, windowsCI, instanceID)
 	d.app.Event.On("probe", func(e *application.CustomEvent) {
 		log.Print("Webview: ", e.Data)
 		if e.Data != "saved" {
@@ -82,12 +90,25 @@ func main() {
 			waitUntil(func() bool { return windowVisible(d.main) })
 			d.main.Close()
 			waitUntil(func() bool { return !windowVisible(d.main) })
-			log.Print("Reopening library")
-			d.showMain()
+			log.Print("Reopening library through a second launch")
+			exe, err := os.Executable()
+			if err != nil {
+				log.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(d.app.Context(), 10*time.Second)
+			defer cancel()
+			if out, err := exec.CommandContext(ctx, exe, "--second-instance", instanceID).CombinedOutput(); err != nil {
+				log.Fatalf("second launch: %v: %s", err, out)
+			}
 			waitUntil(func() bool { return windowVisible(d.main) })
-			log.Print("PASS: native library, used status, settings, close to tray and reopen")
+			log.Print("PASS: native library, used status, settings, close to tray and single-instance reopen")
+			p := t.Settings()
+			p.CloseToTray = false
+			if err := d.SaveSettings(p); err != nil {
+				log.Fatal(err)
+			}
 			os.RemoveAll(dir)
-			d.app.Quit()
+			d.main.Close()
 		}()
 	})
 	time.AfterFunc(45*time.Second, func() { log.Fatal("native smoke test timeout") })
