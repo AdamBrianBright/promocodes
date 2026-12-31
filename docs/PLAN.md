@@ -1,0 +1,60 @@
+# Promocodes implementation plan
+
+## Goal and scope
+
+Deliver a local Go desktop application for Windows first and macOS alongside it. One running instance watches public redemption-code sources after sign-in. A player should be able to open the tray, find an unused code, check its game, reward, source and remaining time, copy the exact code, and dismiss it as used without entering game credentials. Redemption stays in the player's hands.
+
+Use the existing Go module and empty main branch. Ship a Windows GUI executable and a macOS application bundle with embedded UI assets. Keep binaries and personal state out of Git. Target English-language, global sources first. Preserve region and server qualifications in reward text. A listing is a source's report, never a guarantee of eligibility.
+
+## 1. Research and qualify sources
+
+Inspect unauthenticated HTTPS responses, access rules, content structure and empty states. Prefer structured records to guide prose. Test candidate URLs with the same user agent and parsers as the product. Record last attempt, last success, count and error independently for each endpoint. Keep a reproducible, opt-in live check separate from offline CI. Do not copy entire articles into the repository.
+
+| Game in the app | Starting sources | What to verify |
+| --- | --- | --- |
+| Honkai Impact 3rd | [Ennead](https://api.ennead.cc/mihoyo/honkai/codes), [Steam](https://store.steampowered.com/feeds/news/app/1671200/?l=english) | Separate active and inactive arrays |
+| Honkai: Star Rail | [Open Gacha Codes](https://api.ennead.cc/codes/starrail), [Tooltip](https://tooltip.gg/gacha-games/codes/) | Compare spelling and timestamps |
+| Genshin Impact | [Open Gacha Codes](https://api.ennead.cc/codes/genshin), [Tooltip](https://tooltip.gg/gacha-games/codes/) | Expiring and open-ended entries |
+| Zenless Zone Zero | [Open Gacha Codes](https://api.ennead.cc/codes/zenless), [Tooltip](https://tooltip.gg/gacha-games/codes/) | Short livestream deadlines |
+| Arknights: Endfield | [Open Gacha Codes](https://api.ennead.cc/codes/endfield), [Beebom](https://beebom.com/arknights-endfield-codes/) | Handle an empty active list |
+| Neverness to Everness | [Open Gacha Codes](https://api.ennead.cc/codes/nte), [Beebom](https://beebom.com/neverness-to-everness-codes/) | Deduplicate across publishers |
+| Girls' Frontline 2: Exilium | [Pocket Gamer](https://www.pocketgamer.com/gfl2-exilium/codes/), [Steam](https://store.steampowered.com/feeds/news/app/3308670/?l=english) | Retain Haoplay and Darkwinter notes |
+| Silver Palace | [Beebom](https://beebom.com/silver-palace-codes/), [Tooltip](https://tooltip.gg/gacha-games/codes/) | Mixed case and expired lists |
+| Wuthering Waves | [Open Gacha Codes](https://api.ennead.cc/codes/wuwa), [Tooltip](https://tooltip.gg/gacha-games/codes/), [Steam](https://store.steampowered.com/feeds/news/app/3513350/?l=english) | No codes in unrelated patch notes |
+| Blue Archive | [Beebom](https://beebom.com/blue-archive-codes/), [Steam](https://store.steampowered.com/feeds/news/app/3557620/?l=english) | Explicit expired section |
+| Reverse: 1999 | [Pocket Gamer](https://www.pocketgamer.com/reverse-1999-rpg/codes/), [Steam](https://store.steampowered.com/feeds/news/app/3092660/?l=english) | Ignore redemption instructions |
+| Idle Obelisk Miner | [Beebom](https://beebom.com/idle-obelisk-miner-codes/) | Support long alphabetic codes |
+
+[Open Gacha Codes](https://github.com/torikushiii/OpenGachaCodes/blob/main/README.md) lists active codes and rewards. Its response has no required expiration field. Tooltip's combined HTML has game-specific sections and optional offset-aware timestamps. A Steam announcement feed can have no code for weeks. Parse only explicitly labelled redeem codes in recent items. Treat disappearance from a rolling feed differently from removal from a maintained active list. Skip ambiguous dates and report that the deadline is unknown. Reject unexpected schemas before they affect existing records. Recheck sources when a layout changes.
+
+## 2. Establish the data model and scanner
+
+1. Define stable game and endpoint IDs. A multi-game page is fetched once, with results limited to enabled games. Toggling a game or endpoint must survive restart.
+2. Use Go's HTTP client with cancellation, deadlines, size and concurrency limits, conditional requests and bounded retries on later scans. Accept only configured HTTPS destinations. Never load a third-party page, script or image in the webview.
+3. Parse JSON, HTML and RSS independently. Reduce each observation to a game, code, reward description, optional deadline, origin and active or expired status. Normalize case only for identity within a game. Validate tokens and sanitize displayed text.
+4. Save versioned local state with a temporary file and atomic replacement. Keep data available offline. Reject a corrupt or unsupported file without overwriting it. Serialize updates so a scan finishing after a user action cannot revert the action.
+5. Record first discovery, source evidence, used state and sent reminders. A deadline reached on the local clock expires the code even if offline or resuming from sleep. Reconcile explicit expiry and repeated absence from successful complete lists. Preserve the reason for archival. Failed fetches, toggles and missing feed items must never count as expiry.
+6. Start a scan on launch, then use an adjustable interval and a manual refresh. Coalesce concurrent requests. Store changes before publishing events. Group discoveries, exclude used and expired codes, include the deadline when available and send at most one advance reminder per known deadline.
+
+## 3. Build the desktop experience
+
+Use [Wails v3](https://v3.wails.io/getting-started/installation/) with Go services and an embedded HTML, CSS and JavaScript frontend. Keep the tracker testable without a window. Use native window controls, the OS clipboard, the [notification service](https://v3.wails.io/features/notifications/overview/) and [single instance handling](https://v3.wails.io/guides/single-instance/).
+
+- Open on active, unused codes. Show game filters with counts, text search, sorting, last check, source failures and a refresh button. Keep copy and mark-used distinct. Confirm copy, allow undo, and provide separate Used and Expired views.
+- Show a precise local date when available, emphasize imminent deadlines, and distinguish unlisted dates from expired codes. Handle very long codes, missing rewards, no games selected, no matches, first scan and offline use. Support keyboard navigation and readable contrast.
+- Provide a settings window with general, game and source controls, cancel and save. Allow independent control of startup, tray behavior, alerts, expiry reminders, scan frequency, games and individual endpoints. Surface permission errors and provide a test notification.
+- Register the packaged app for per-user login on first launch, with a persistent opt-out. Make the tray usable to show the window, scan, open settings and quit. Closing to tray must leave the scheduler running. Explicit quit cancels outstanding requests. Keep development runs and automated tests from changing login settings.
+
+## 4. Verify and deliver
+
+| Gate | Acceptance criteria |
+| --- | --- |
+| Parser tests | Representative JSON, HTML and RSS, empty responses, malformed pages, archived sections, unrelated text, time zones and repeated codes |
+| Tracker tests | Cross-source and cross-game identity, first scan, repeated scan, expiry at the boundary, failure recovery, reminder suppression, settings changes, restart and concurrent use |
+| UI tests | Exercise copy, archive, undo, filters, settings, scan failures and empty states with deterministic data. Inspect the layout at default and minimum window sizes |
+| Live check | Print each source status and coverage for all twelve titles without persisting user data. Investigate every failed endpoint. Zero currently active codes is a valid result |
+| Packaging | Run formatting, unit tests, race detector and vet. Build a Windows GUI binary and a macOS bundle. Check architecture, resources and metadata. Add CI for native builds |
+| Native acceptance | On each available OS check tray, startup opt-out, notification permission and delivery, clipboard and second launch. Document checks that still require another OS, a signed build or user interaction |
+| Handoff | Document installation, source limitations, state location, removal, development and test commands. Review the diff, commit in logical units, push to origin/main and compare the remote commit with local HEAD |
+
+If a source breaks, isolate it in Settings, keep the last successful data and add a reduced regression fixture before changing its parser. If OS registration or notification permissions fail, the list, manual scans and persisted history must continue to work. Signing, store distribution, account access, automatic redemption and cloud sync are outside this first release.

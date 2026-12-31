@@ -1,0 +1,6 @@
+/dist/
+.DS_Store
+*.test
+*.out
+/node_modules/
+/test-results/
