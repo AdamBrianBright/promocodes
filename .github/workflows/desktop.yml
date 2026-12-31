@@ -1,0 +1,59 @@
+name: Desktop
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows
+            files: dist/*.exe
+          - os: macos-latest
+            target: macos
+            files: dist/Promocodes-macOS.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test ./...
+      - if: runner.os == 'macOS'
+        run: go test -race ./internal/...
+      - run: go run ./build ${{ matrix.target }}
+      - if: runner.os == 'Windows'
+        run: go run ./build windows-arm64
+      - name: Exercise Windows webviews and tray
+        if: runner.os == 'Windows'
+        run: go run -tags "production,nativesmoke" ./cmd/promocodes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Promocodes-${{ matrix.target }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  interface:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bunx playwright install --with-deps chromium webkit
+      - run: node ui.mjs
