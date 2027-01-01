@@ -5,9 +5,10 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/wailsapp/wails/v3/pkg/updater"
+
 	"github.com/AdamBrianBright/promocodes/internal/release"
 	"github.com/AdamBrianBright/promocodes/internal/update"
-	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 func (d *Desktop) setupUpdates(profile string) bool {

@@ -2,17 +2,15 @@ package main
 
 import (
 	"embed"
-	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 
-	"github.com/AdamBrianBright/promocodes/internal/source"
-	"github.com/AdamBrianBright/promocodes/internal/tracker"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"github.com/AdamBrianBright/promocodes/internal/tracker"
 )
 
 //go:embed ui
@@ -26,32 +24,6 @@ var trayIcon []byte
 
 // Set only by the packaging command. Never register a temporary go run path.
 var version = "dev"
-
-func run() error {
-	assets, err := fs.Sub(web, "ui")
-	if err != nil {
-		return err
-	}
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return err
-	}
-	profile := "Promocodes"
-	if version == "dev" {
-		profile += " Dev"
-	}
-	path := filepath.Join(dir, profile, "library.json")
-	t, first, err := tracker.Open(path, source.NewClient())
-	if err != nil {
-		return showFailure("Your saved library could not be opened. Keep a backup before repairing or moving the file.\n\n" + path + "\n\n" + err.Error())
-	}
-	id := "com.adambrianbright.promocodes"
-	if version == "dev" {
-		id += ".dev"
-	}
-	d := newDesktop(assets, t, first, id, filepath.Dir(path))
-	return d.app.Run()
-}
 
 func newDesktop(assets fs.FS, t *tracker.Tracker, first bool, instanceID, profileDir string) *Desktop {
 	d := &Desktop{tracker: t, first: first}
@@ -164,13 +136,4 @@ func (d *Desktop) HideSettings() {
 	if d.updates != nil && d.hidden.Load() {
 		go d.updates.InTray(d.app.Context())
 	}
-}
-
-func showFailure(message string) error {
-	app := application.New(application.Options{Name: "Promocodes", Icon: icon})
-	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		app.Dialog.Error().SetTitle("Promocodes").SetMessage(message).Show()
-		app.Quit()
-	})
-	return errors.Join(errors.New(message), app.Run())
 }

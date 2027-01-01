@@ -10,28 +10,38 @@ Ship Windows x64 and ARM64 executables and per-user installers with embedded UI 
 
 Inspect unauthenticated HTTPS responses, access rules, content structure and empty states. Prefer structured records to guide prose. Test candidate URLs with the same user agent and parsers as the product. Record last attempt, last success, count and error independently for each endpoint. Keep a reproducible, opt-in live check separate from offline CI. Do not copy entire articles into the repository.
 
-| Game in the app | Starting sources | What to verify |
-| --- | --- | --- |
-| Honkai Impact 3rd | [Ennead](https://api.ennead.cc/mihoyo/honkai/codes), [Steam](https://store.steampowered.com/feeds/news/app/1671200/?l=english) | Separate active and inactive arrays |
-| Honkai: Star Rail | [Open Gacha Codes](https://api.ennead.cc/codes/starrail), [Tooltip](https://tooltip.gg/gacha-games/codes/) | Compare spelling and timestamps |
-| Genshin Impact | [Open Gacha Codes](https://api.ennead.cc/codes/genshin), [Tooltip](https://tooltip.gg/gacha-games/codes/) | Expiring and open-ended entries |
-| Zenless Zone Zero | [Open Gacha Codes](https://api.ennead.cc/codes/zenless), [Tooltip](https://tooltip.gg/gacha-games/codes/) | Short livestream deadlines |
-| Arknights: Endfield | [Open Gacha Codes](https://api.ennead.cc/codes/endfield), [Beebom](https://beebom.com/arknights-endfield-codes/) | Handle an empty active list |
-| Neverness to Everness | [Open Gacha Codes](https://api.ennead.cc/codes/nte), [Beebom](https://beebom.com/neverness-to-everness-codes/) | Deduplicate across publishers |
-| Girls' Frontline 2: Exilium | [Pocket Gamer](https://www.pocketgamer.com/gfl2-exilium/codes/), [Steam](https://store.steampowered.com/feeds/news/app/3308670/?l=english) | Retain Haoplay and Darkwinter notes |
-| Silver Palace | [Beebom](https://beebom.com/silver-palace-codes/), [Tooltip](https://tooltip.gg/gacha-games/codes/) | Mixed case and expired lists |
-| Wuthering Waves | [Open Gacha Codes](https://api.ennead.cc/codes/wuwa), [Tooltip](https://tooltip.gg/gacha-games/codes/), [Steam](https://store.steampowered.com/feeds/news/app/3513350/?l=english) | No codes in unrelated patch notes |
-| Blue Archive | [BlueArchive.gg RSS](https://bluearchive.gg/feed/), [Beebom](https://beebom.com/blue-archive-codes/), [Steam](https://store.steampowered.com/feeds/news/app/3557620/?l=english) | Explicit expired section |
-| Reverse: 1999 | [Pocket Tactics](https://www.pockettactics.com/reverse-1999/codes), [Steam](https://store.steampowered.com/feeds/news/app/3092660/?l=english) | Ignore redemption instructions |
-| Idle Obelisk Miner | [Obelisk Guide](https://obeliskguide.com/codes), [Beebom](https://beebom.com/idle-obelisk-miner-codes/) | Support long alphabetic codes |
+The [catalog](../internal/source/catalog.go) has 42 endpoints across the twelve games. An asterisk marks an optional source. Combined pages count once across games.
 
-[Open Gacha Codes](https://github.com/torikushiii/OpenGachaCodes/blob/main/README.md) lists active codes and rewards. Its response has no required expiration field. Tooltip's combined HTML has game-specific sections and optional offset-aware timestamps. A Steam announcement feed can have no code for weeks. Parse only explicitly labelled redeem codes in recent items. Treat disappearance from a rolling feed differently from removal from a maintained active list. Skip ambiguous dates and report that the deadline is unknown. Reject unexpected schemas before they affect existing records. Recheck sources when a layout changes.
+| Game | Default and optional lists | Announcements |
+| --- | --- | --- |
+| Honkai Impact 3rd | [Ennead](https://api.ennead.cc/mihoyo/honkai/codes), [Gachafeed](https://gachafeed.moe/hi3/codes/) | [Steam](https://store.steampowered.com/feeds/news/app/1671200/?l=english) |
+| Honkai: Star Rail | [Open Gacha Codes](https://api.ennead.cc/codes/starrail), [Gachafeed](https://gachafeed.moe/hsr/codes/), [HoYo Codes](https://hoyo-codes.seria.moe/codes?game=hkrpg), [Tooltip][tooltip], [GachaFans][fans] | |
+| Genshin Impact | [Open Gacha Codes](https://api.ennead.cc/codes/genshin), [Gachafeed](https://gachafeed.moe/genshin/codes/), [HoYo Codes](https://hoyo-codes.seria.moe/codes?game=genshin), [Tooltip][tooltip], [GachaFans][fans] | |
+| Zenless Zone Zero | [Open Gacha Codes](https://api.ennead.cc/codes/zenless), [Gachafeed](https://gachafeed.moe/zzz/codes/), [HoYo Codes](https://hoyo-codes.seria.moe/codes?game=nap), [Tooltip][tooltip], [GachaFans][fans] | |
+| Arknights: Endfield | [Open Gacha Codes](https://api.ennead.cc/codes/endfield), [Beebom](https://beebom.com/arknights-endfield-codes/), [Gachafeed](https://gachafeed.moe/endfield/codes/), [GachaFans][fans], [Mafi.gg](https://mafi.gg/endfield/)\* | |
+| Neverness to Everness | [Open Gacha Codes](https://api.ennead.cc/codes/nte), [Gachafeed](https://gachafeed.moe/nte/codes/), [GachaFans][fans], [Beebom](https://beebom.com/neverness-to-everness-codes/)\* | |
+| Girls' Frontline 2: Exilium | [GFL2 Help](https://gfl2.help/en/redeem-codes), [Gachafeed](https://gachafeed.moe/gfl2/codes/), [Pocket Gamer](https://www.pocketgamer.com/gfl2-exilium/codes/), [Mafi.gg](https://mafi.gg/gfl2/)\* | [Steam](https://store.steampowered.com/feeds/news/app/3347400/?l=english) |
+| Silver Palace | [Gachafeed](https://gachafeed.moe/silverpalace/codes/), [Tooltip][tooltip], [GachaFans][fans], [Mafi.gg](https://mafi.gg/silver-palace/)\*, [Beebom](https://beebom.com/silver-palace-codes/)\* | |
+| Wuthering Waves | [Open Gacha Codes](https://api.ennead.cc/codes/wuwa), [Gachafeed](https://gachafeed.moe/wuwa/codes/), [Tooltip][tooltip], [GachaFans][fans] | [Steam](https://store.steampowered.com/feeds/news/app/3513350/?l=english) |
+| Blue Archive | [Gachafeed](https://gachafeed.moe/bluearchive/codes/), [Beebom](https://beebom.com/blue-archive-codes/)\* | [BlueArchive.gg](https://bluearchive.gg/feed/), [Steam](https://store.steampowered.com/feeds/news/app/3557620/?l=english) |
+| Reverse: 1999 | [Gachafeed](https://gachafeed.moe/r1999/codes/), [Pocket Tactics](https://www.pockettactics.com/reverse-1999/codes) | [Steam](https://store.steampowered.com/feeds/news/app/3092660/?l=english) |
+| Idle Obelisk Miner | [Obelisk Guide](https://obeliskguide.com/codes), [Pocket Gamer](https://www.pocketgamer.com/idle-obelisk-miner/codes/)\*, [Beebom](https://beebom.com/idle-obelisk-miner-codes/)\* | |
+
+[tooltip]: https://tooltip.gg/gacha-games/codes/
+[fans]: https://gachafans.com/codes
 
 ### Findings from live checks
 
-All 22 endpoints returned usable responses on December 31, 2026. Six records included exact deadlines. Support two-letter mining codes and timestamps with and without seconds. Prefer the smaller active list from Pocket Tactics for Reverse because the alternative guide mixed hundreds of older entries into the active list. Keep the extra Beebom lists for Blue Archive, Idle Obelisk Miner, Silver Palace and Neverness to Everness available as opt-in fallbacks. Some entries in those lists conflicted with dated notices or more selective sources. Steam announcements supplement the other sources and can return zero matches. For Blue Archive, read the regular news feed and extract coupon table rows and UTC deadlines.
+On January 1, 2027 the scanner read all 42 endpoints successfully. The original Girls' Frontline 2 Steam feed returned HTTP 404. The replacement uses the Darkwinter application ID and retains the original settings key. A successful response may have zero current offers.
 
-A follow-up check added [GachaFans](https://gachafans.com/codes) as the 23rd endpoint. Its combined page covers Genshin, Star Rail, Zenless, Endfield, Neverness to Everness, Wuthering Waves and Silver Palace. Read only cards marked active and use the explicit expiry time. This added deadlines for Endfield and Neverness to Everness. All 23 sources passed the follow-up check. The two combined pages differed by up to 59 seconds on some deadlines. Retain each source's evidence across conditional requests, take the earliest active deadline and suppress duplicate reminders for sub-minute changes.
+With the same captured responses, the original 19 default sources listed 148 distinct active codes. The 34 current defaults added 9 discoveries and supplied past deadlines for 32 previously undated entries. That left 125 active codes, including 13 with exact deadlines, up from 8 dated codes. The numbers describe that scan. They are neither a target count nor a guarantee that a publisher will accept a code.
+
+- Read active and inactive entries separately from [Open Gacha Codes](https://github.com/torikushiii/OpenGachaCodes). The [HoYo Codes API](https://github.com/seriaati/hoyo-codes) provides another check on spelling and reward quantities for three games.
+- Extract only the expected game section from Gachafeed. Use explicit expiry fields. A page update, first sighting or last sighting is not a deadline.
+- Read GFL2 Help's server-specific records from embedded JSON. A zero deadline is open-ended. Preserve the Haoplay and Darkwinter restrictions when another source supplies a reward.
+- Keep Mafi.gg and the extra Beebom and Pocket Gamer guides optional. Skip suggestions awaiting review. Some maintained lists still contain older entries.
+- Read only explicitly labelled recent offers from RSS. BlueArchive.gg also uses separate coupon and reward table rows. Steam announcements can roll off the feed while a code remains valid.
+- Retain individual evidence across HTTP 304 responses. Some sources differ by up to 59 seconds. Use the earliest current deadline and suppress duplicate reminders for sub-minute rounding.
 
 ## 2. Establish the data model and scanner
 
@@ -53,7 +63,7 @@ Use [Wails v3](https://v3.wails.io/getting-started/installation/) with Go servic
 
 ## 4. Verify and deliver
 
-Use Testify for assertions and Mockery-generated scanner and update engine mocks to exercise background work offline. Pin the generator in the Go module, keep generated mocks in test-only files, and check regeneration in CI. Use the same [Taskfile](../Taskfile.yml) for local and hosted verification. Keep live source requests opt-in through `task check:sources`.
+Use Testify for assertions and Mockery-generated scanner and update engine mocks to exercise background work offline. Pin the generator in the dedicated tooling module, keep generated mocks in test-only files, and check regeneration in CI. Use the same [Taskfile](../Taskfile.yml) for local and hosted verification. Keep live source requests opt-in through `task check:sources`.
 
 | Gate | Acceptance criteria |
 | --- | --- |
@@ -61,7 +71,7 @@ Use Testify for assertions and Mockery-generated scanner and update engine mocks
 | Tracker tests | Cross-source and cross-game identity, first scan, repeated scan, expiry at the boundary, failure recovery, reminder suppression, settings changes, restart and concurrent use |
 | UI tests | Exercise copy, archive, undo, filters, settings, scan failures and empty states with deterministic data. Inspect the layout at default and minimum window sizes |
 | Live check | Print each source status and coverage for all twelve titles without persisting user data. Investigate every failed endpoint. Zero currently active codes is a valid result |
-| Packaging | Run formatting, unit tests, race detector and vet. Verify Windows architecture, resources and metadata. Compare the installed executable with the portable download and exercise uninstall on a disposable runner |
+| Packaging | Run formatting, BetterAlign, golangci-lint including vet, unit tests and the race detector. Verify Windows architecture, resources and metadata. Compare the installed executable with the portable download and exercise uninstall on a disposable runner |
 | Updates | Test version and architecture selection, redirects, file size, digest mismatches, failure recovery and safe restarts. Exercise the real swap helper with a disposable app |
 | Releases | Rehearse all four Windows packages and verify their checksums. Gate GoReleaser publication on Windows and browser checks. Offer only newer stable Windows releases to users |
 | Native acceptance | On each available OS check tray, startup opt-out, notification permission and delivery, clipboard and second launch. Document checks that still require another OS, a signed build or user interaction |

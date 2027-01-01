@@ -9,9 +9,9 @@ import (
 )
 
 type restart struct {
+	At      time.Time
 	Version string
 	Tray    bool
-	At      time.Time
 }
 
 func writeMarker(path, version string, tray bool) error {

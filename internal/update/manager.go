@@ -37,12 +37,12 @@ type Policy struct {
 func (p Policy) unattended() bool { return p.Check && p.Install && p.InTray }
 
 type Manager struct {
-	mu      sync.Mutex
-	status  Status
 	engine  Engine
 	policy  func() Policy
 	changed func()
+	status  Status
 	marker  string
+	mu      sync.Mutex
 }
 
 func New(engine Engine, marker string, policy func() Policy, changed func()) *Manager {

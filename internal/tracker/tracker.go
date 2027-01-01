@@ -12,15 +12,15 @@ import (
 )
 
 type Snapshot struct {
-	Games             []source.Game     `json:"games"`
-	Sites             []source.Site     `json:"sites"`
-	Settings          Settings          `json:"settings"`
-	Health            map[string]Health `json:"health"`
 	LastScan          time.Time         `json:"lastScan,omitzero"`
-	Codes             []Entry           `json:"codes"`
-	Scanning          bool              `json:"scanning"`
+	Health            map[string]Health `json:"health"`
 	Error             string            `json:"error,omitempty"`
 	NotificationError string            `json:"notificationError,omitempty"`
+	Settings          Settings          `json:"settings"`
+	Games             []source.Game     `json:"games"`
+	Sites             []source.Site     `json:"sites"`
+	Codes             []Entry           `json:"codes"`
+	Scanning          bool              `json:"scanning"`
 }
 
 type Scanner interface {
@@ -28,15 +28,15 @@ type Scanner interface {
 }
 
 type Tracker struct {
-	mu                sync.Mutex
-	path              string
-	data              state
 	scanner           Scanner
-	scanning          bool
-	failure           string
-	notificationError string
 	request           chan struct{}
 	reset             chan struct{}
+	path              string
+	failure           string
+	notificationError string
+	data              state
+	mu                sync.Mutex
+	scanning          bool
 }
 
 func Open(path string, scanner Scanner) (*Tracker, bool, error) {
@@ -54,7 +54,7 @@ func (t *Tracker) Snapshot() Snapshot {
 	now := time.Now()
 	s := t.data
 	snap := Snapshot{Games: source.Games, Sites: source.Sites, Settings: s.Settings.clone(), Health: maps.Clone(s.Health),
-		LastScan: s.LastScan, Codes: []Entry{}, Scanning: t.scanning, Error: t.failure, NotificationError: t.notificationError}
+		LastScan: s.LastScan, Codes: make([]Entry, 0, len(s.Records)), Scanning: t.scanning, Error: t.failure, NotificationError: t.notificationError}
 	for _, r := range s.Records {
 		if s.Settings.Games[r.Game] {
 			r.Expired = r.expiry(now)
@@ -63,6 +63,17 @@ func (t *Tracker) Snapshot() Snapshot {
 		}
 	}
 	return snap
+}
+
+// Code returns only the saved spelling of an entry visible to this profile.
+func (t *Tracker) Code(id string) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r, ok := t.data.Records[id]
+	if !ok || !t.data.Settings.Games[r.Game] {
+		return "", errors.New("code no longer available")
+	}
+	return r.Code, nil
 }
 
 func (t *Tracker) Settings() Settings {
@@ -88,14 +99,25 @@ func (t *Tracker) Configure(p Settings) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := t.data.copy()
-	change := !maps.Equal(s.Settings.Games, p.Games) || !maps.Equal(s.Settings.Sources, p.Sources)
+	before := s.Settings
+	change := !before.sameScope(p)
 	s.Settings = p.clone()
 	if change {
 		// A conditional response could otherwise skip a newly enabled game's
 		// section of a previously fetched multi-game page.
-		for id, h := range s.Health {
+		for _, site := range source.Sites {
+			id := site.ID
+			h, known := s.Health[id]
+			if !known || !before.scopeChanged(site, p) {
+				continue
+			}
 			h.Cache = source.Cache{}
 			s.Health[id] = h
+		}
+		now := time.Now()
+		for id, r := range s.Records {
+			r.reconcile(s.Settings, now)
+			s.Records[id] = r
 		}
 	}
 	if err := t.commit(s); err != nil {
@@ -168,7 +190,7 @@ func (t *Tracker) scan(ctx context.Context, changed func()) []Alert {
 	t.scanning = false
 	// A catalog change queued a fresh scan. Discard out-of-scope responses,
 	// including their validators, before starting that scan.
-	if ctx.Err() != nil || !maps.Equal(p.Games, t.data.Settings.Games) || !maps.Equal(p.Sources, t.data.Settings.Sources) {
+	if ctx.Err() != nil || !p.sameScope(t.data.Settings) {
 		return nil
 	}
 	now := time.Now().UTC()
@@ -184,6 +206,9 @@ func (t *Tracker) scan(ctx context.Context, changed func()) []Alert {
 func (t *Tracker) reminders(now time.Time) []Alert {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if !t.data.Settings.Notifications || !t.data.Settings.Reminders {
+		return nil
+	}
 	s := t.data.copy()
 	alerts := s.alerts(now, nil)
 	if len(alerts) > 0 && t.commit(s) != nil {

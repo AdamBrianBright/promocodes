@@ -35,7 +35,14 @@
       <button id="test" class="link">Send test notification</button>
     </section>
     <section id="games" hidden></section>
-    <section id="sources" hidden></section>
+    <section id="sources" hidden>
+      <div class="source-tools">
+        <label class="search"><i data-icon="search"></i><input id="source-filter" type="search" aria-label="Filter by game or source" placeholder="Filter by game or source" autocomplete="off" spellcheck="false"></label>
+        <div id="source-actions"></div>
+      </div>
+      <p class="source-note">Each switch applies to every game listed for that source. Disabling it keeps your history. Extra lists may include older codes.</p>
+      <div id="source-list"></div>
+    </section>
     <section id="updates" hidden>
       <div class="section-title">App version</div>
       <div class="update-card">

@@ -184,6 +184,9 @@ kbd {border:1px solid var(--line); font:12px/17px system-ui; padding:0 5px; bord
 .preferences .glyph {width:30px; height:30px; border-radius:8px}
 .preferences .glyph svg {width:19px; height:19px}
 .preferences #games .option {min-height:54px; padding:11px 0}
+.source-tools {position:sticky; top:0; z-index:1; background:var(--bg); padding-top:14px}
+.source-tools .search {width:100%; margin:0}
+.source-tools .bulk {position:static; padding-block:12px}
 .source-note {font-size:12px; margin:13px 0 4px; color:var(--sub)}
 .site {display:flex; border-bottom:1px solid var(--line); align-items:center; gap:16px}
 .site .option {flex:1; border:none; min-width:0}

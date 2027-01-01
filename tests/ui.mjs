@@ -220,6 +220,18 @@ for (const engine of [chromium,webkit]) {
     await page.setViewportSize({width:550,height:475});
     await fits();
     await shot('sources');
+    await page.fill('#source-filter','genshin');
+    assert.equal(await page.locator('.site').count(),2);
+    await page.getByLabel('Disable shown sources').click();
+    assert.equal(await page.locator('.site input:checked').count(),0);
+    await page.fill('#source-filter','Steam');
+    assert.equal(await page.locator('.site input:checked').count(),1);
+    await page.fill('#source-filter','no matching endpoint');
+    assert.equal(await page.locator('.site').count(),0);
+    assert.equal(await page.locator('#source-actions button').count(),0);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.site').count(),4);
+    assert.equal(await page.locator('.site input:checked').count(),1);
     await page.getByLabel('Disable all sources').click();
     await page.click('[data-page=games]');
     assert.equal(await page.locator('#games .option small.problem').count(),12);

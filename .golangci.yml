@@ -1,0 +1,49 @@
+version: "2"
+
+run:
+  timeout: 5m
+  modules-download-mode: readonly
+
+linters:
+  default: standard
+  enable:
+    - asciicheck
+    - bodyclose
+    - contextcheck
+    - durationcheck
+    - errorlint
+    - gocheckcompilerdirectives
+    - gocritic
+    - misspell
+    - modernize
+    - nilerr
+    - noctx
+    - nolintlint
+    - testifylint
+    - unconvert
+    - unparam
+    - usetesting
+    - wastedassign
+  settings:
+    govet:
+      enable:
+        - nilness
+        - shadow
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: strict
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/AdamBrianBright/promocodes
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

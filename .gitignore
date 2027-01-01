@@ -10,3 +10,6 @@
 /tests/screenshots/
 /cmd/promocodes/*.syso
 !/build/
+/tooling/bin/
+/tooling/vendor/
+/tooling/release/vendor/

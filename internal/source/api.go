@@ -29,9 +29,9 @@ func clean(s string) string {
 }
 
 type apiEntry struct {
+	ExpiresAt time.Time `json:"expiresAt"`
 	Code      string    `json:"code"`
 	Rewards   []string  `json:"rewards"`
-	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 func parseAPI(game string, body []byte, _ time.Time) ([]Listing, error) {

@@ -13,10 +13,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/AdamBrianBright/promocodes/internal/release"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/wailsapp/wails/v3/pkg/updater"
+
+	"github.com/AdamBrianBright/promocodes/internal/release"
 )
 
 type transport func(*http.Request) (*http.Response, error)

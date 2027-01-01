@@ -32,7 +32,7 @@ func TestAssetNames(t *testing.T) {
 		assert.Equal(t, tc.want, got)
 	}
 	_, err := Asset("windows", "386")
-	assert.Error(t, err)
+	require.Error(t, err)
 	_, err = Asset("linux", "amd64")
-	assert.Error(t, err)
+	require.Error(t, err)
 }

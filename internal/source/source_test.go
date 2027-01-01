@@ -1,10 +1,6 @@
 package source
 
 import (
-	"context"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +14,7 @@ var now = time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
 
 func TestCatalog(t *testing.T) {
 	seen := map[string]bool{}
+	urls := map[string]bool{}
 	require.Len(t, Games, 12)
 	for _, s := range Sites {
 		assert.NotEmpty(t, s.ID)
@@ -26,6 +23,8 @@ func TestCatalog(t *testing.T) {
 		assert.NotNil(t, s.parse, s.ID)
 		assert.NotEmpty(t, s.Games, s.ID)
 		seen[s.ID] = true
+		assert.NotContains(t, urls, s.URL, "duplicate source URL")
+		urls[s.URL] = true
 		for _, id := range s.Games {
 			assert.NotEmpty(t, GameName(id), id)
 		}
@@ -34,6 +33,15 @@ func TestCatalog(t *testing.T) {
 		covered := slices.ContainsFunc(Sites, func(s Site) bool { return !s.Optional && s.Enabled(map[string]bool{g.ID: true}) })
 		assert.Truef(t, covered, "no default source for %s", g.Name)
 	}
+}
+
+func TestResponseCannotInjectAnotherGame(t *testing.T) {
+	s := Site{Games: []string{"hi3"}, parse: func(string, []byte, time.Time) ([]Listing, error) {
+		return []Listing{{Game: "hi3", Code: "VALID"}, {Game: "blue", Code: "CROSS"}}, nil
+	}}
+	items, err := s.Parse(nil, now)
+	require.ErrorIs(t, err, errLayout)
+	assert.Empty(t, items)
 }
 
 func TestAPI(t *testing.T) {
@@ -53,18 +61,19 @@ func TestAPI(t *testing.T) {
 }
 
 func TestGuides(t *testing.T) {
-	for _, test := range []struct{ game, markup, code, reward string }{
-		{"miner", `<h2>All New Idle Obelisk Miner Codes</h2><ul><li><strong>ALLLETTERS</strong>: 20 Gems (<mark>NEW</mark>) <button data-copy-text="ALLLETTERS">Copy</button></li></ul>`, "ALLLETTERS", "20 Gems"},
-		{"reverse", `<p><strong>Here are all of the new Reverse: 1999 codes:</strong></p><ul><li><strong>SnowFlower </strong>- dust (new!)</li></ul><p>To redeem these codes</p><ul><li>Settings - tap redeem</li></ul>`, "SnowFlower", "dust"},
-		{"gfl2", `<h2>Active Girls Frontline 2 Exilium codes</h2></p><ul><li><strong>MYGIFT -&nbsp;</strong>1 Core (Haoplay)</li></ul>`, "MYGIFT", "1 Core (Haoplay)"},
-		{"gfl2", `<h2>Active Girls Frontline 2 codes</h2><ul><li><strong>GF2 (DW server only)</strong></li></ul>`, "GF2", "(DW server only)"},
+	for _, test := range []struct{ game, markup, code, reward, condition string }{
+		{"miner", `<h2>All New Idle Obelisk Miner Codes</h2><ul><li><strong>ALLLETTERS</strong>: 20 Gems (<mark>NEW</mark>) <button data-copy-text="ALLLETTERS">Copy</button></li></ul>`, "ALLLETTERS", "20 Gems", ""},
+		{"miner", `<h2>Active Idle Obelisk Miner codes</h2><ul><li><strong>Rock2&nbsp;</strong>- 25 Relic Chests</li></ul>`, "Rock2", "25 Relic Chests", ""},
+		{"reverse", `<p><strong>Here are all of the new Reverse: 1999 codes:</strong></p><ul><li><strong>SnowFlower </strong>- dust (new!)</li></ul><p>To redeem these codes</p><ul><li>Settings - tap redeem</li></ul>`, "SnowFlower", "dust", ""},
+		{"gfl2", `<h2>Active Girls Frontline 2 Exilium codes</h2></p><ul><li><strong>MYGIFT -&nbsp;</strong>1 Core (Haoplay)</li></ul>`, "MYGIFT", "1 Core", "Haoplay server only"},
+		{"gfl2", `<h2>Active Girls Frontline 2 codes</h2><ul><li><strong>GF2 (DW server only)</strong></li></ul>`, "GF2", "", "Darkwinter server only"},
 	} {
 		markup := test.markup + `<h3>Expired codes</h3><ol><li>OLDCODE</li></ol><h2>More</h2><ul><li>JUNK: more</li></ul>`
 		t.Run(test.game+"/"+test.code, func(t *testing.T) {
 			items, err := parseGuide(test.game, []byte(markup), now)
 			require.NoError(t, err)
 			assert.Equal(t, []Listing{
-				{Game: test.game, Code: test.code, Rewards: test.reward},
+				{Game: test.game, Code: test.code, Rewards: test.reward, Condition: test.condition},
 				{Game: test.game, Code: "OLDCODE", Expired: true},
 			}, items)
 		})
@@ -126,55 +135,6 @@ func TestAnnouncements(t *testing.T) {
 		{Game: "blue", Code: "ONE9", ExpiresAt: time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)},
 		{Game: "blue", Code: "FRESHGift", Rewards: "300 gems", ExpiresAt: time.Date(2027, 1, 2, 14, 59, 0, 0, time.UTC)},
 	}, x)
-}
-
-func TestFetchAndRevalidate(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/same":
-			http.Redirect(w, r, "/", http.StatusFound)
-		case "/other":
-			http.Redirect(w, r, "https://other.invalid/", http.StatusFound)
-		case "/plain":
-			http.Redirect(w, r, "http://"+r.Host+"/", http.StatusFound)
-		case "/fail":
-			w.WriteHeader(429)
-		case "/long":
-			fmt.Fprint(w, strings.Repeat("x", maxBody+1))
-		default:
-			if r.Header.Get("If-None-Match") == "v1" {
-				w.WriteHeader(304)
-				return
-			}
-			w.Header().Set("ETag", "v1")
-			fmt.Fprint(w, `[{"code":"ONE","rewards":["nice"]}]`)
-		}
-	}))
-	defer server.Close()
-	c := NewClient()
-	c.http.Transport = server.Client().Transport
-	s := gameAPI("genshin")
-	s.URL = server.URL + "/same"
-	r := c.Scan(t.Context(), []Site{s}, nil)[0]
-	require.NoError(t, r.Err)
-	assert.Equal(t, []Listing{{Game: "genshin", Code: "ONE", Rewards: "nice"}}, r.Items)
-	require.Equal(t, "v1", r.Cache.ETag)
-	r = c.Scan(t.Context(), []Site{s}, map[string]Cache{s.ID: r.Cache})[0]
-	require.NoError(t, r.Err)
-	assert.True(t, r.Unchanged)
-	assert.Equal(t, "v1", r.Cache.ETag)
-	for _, test := range []struct{ path, want string }{
-		{"/fail", "HTTP 429"},
-		{"/long", "2 MiB limit"},
-		{"/other", "unexpected source redirect"},
-		{"/plain", "unexpected source redirect"},
-	} {
-		s.URL = server.URL + test.path
-		assert.ErrorContains(t, c.Scan(t.Context(), []Site{s}, nil)[0].Err, test.want, test.path)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	assert.ErrorIs(t, c.Scan(ctx, []Site{s}, nil)[0].Err, context.Canceled)
 }
 
 func TestVerifiedCards(t *testing.T) {

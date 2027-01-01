@@ -13,9 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/AdamBrianBright/promocodes/internal/release"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"golang.org/x/mod/semver"
+
+	"github.com/AdamBrianBright/promocodes/internal/release"
 )
 
 const (
@@ -49,16 +50,16 @@ func (g *GitHub) Name() string { return "github" }
 
 type asset struct {
 	Name   string `json:"name"`
-	Size   int64  `json:"size"`
 	State  string `json:"state"`
 	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
 }
 
 type githubRelease struct {
 	Tag        string  `json:"tag_name"`
+	Assets     []asset `json:"assets"`
 	Draft      bool    `json:"draft"`
 	Prerelease bool    `json:"prerelease"`
-	Assets     []asset `json:"assets"`
 }
 
 func (g *GitHub) Check(ctx context.Context, req updater.CheckRequest) (*updater.Release, error) {
@@ -78,7 +79,7 @@ func (g *GitHub) Check(ctx context.Context, req updater.CheckRequest) (*updater.
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
 		// A public repository with no stable releases yet.
 		return nil, nil
@@ -140,7 +141,7 @@ func (g *GitHub) Download(ctx context.Context, r *updater.Release, dst io.Writer
 		return errors.New("invalid update package")
 	}
 	tag := "v" + r.Version
-	if _, err := release.Version(tag); err != nil || semver.Prerelease(tag) != "" {
+	if _, err = release.Version(tag); err != nil || semver.Prerelease(tag) != "" {
 		return errors.New("invalid stable release tag")
 	}
 	url := ReleasesURL + "/download/" + tag + "/" + name
@@ -153,7 +154,7 @@ func (g *GitHub) Download(ctx context.Context, r *updater.Release, dst io.Writer
 		// Redirect targets can contain temporary CDN credentials.
 		return errors.New("could not download the update from GitHub")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("update download returned HTTP %d", resp.StatusCode)
 	}

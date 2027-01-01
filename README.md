@@ -26,7 +26,7 @@ On first launch the packaged app enables startup at login, checks for codes and 
 - Pick a game or **All games**. Press `/` or Ctrl/Cmd+F to search games, codes and rewards. The earliest known deadlines appear first. Use **Sort by** to switch to newest first or alphabetical order.
 - Click the code to copy it. Click its game name or reward text to see all rewards, discovery time and links to the source records. Dates use the computer's time zone.
 - **Mark used** hides a code immediately. **Undo** or **Used → Restore** reverses the action. The **Used** view shows the most recently marked codes first. The **Expired** view includes expired codes and listings removed by their sources. Restoring a used code does not override its deadline.
-- **Refresh** checks enabled sources now. Click the check status to inspect failures. **Settings → Games** pauses a game's checks and hides its records. **Settings → Sources** controls each endpoint separately. Disabling a source preserves history. The extra lists are optional because they can include older codes.
+- **Refresh** checks enabled sources now. Click the check status to inspect failures. **Settings → Games** pauses a game's checks and hides its records. In **Settings → Sources**, filter by game, publisher or type. **Enable shown** and **Disable shown** affect only matching endpoints. A shared endpoint's switch applies to every game it covers. Disabling it preserves history.
 - Closing the main window keeps checking in the system tray or menu bar by default. Use the tray menu to reopen, check now, adjust settings or quit. On Windows, right-click the icon for the menu. A second launch focuses the existing instance.
 
 ## App updates
@@ -41,9 +41,13 @@ The app accepts a newer stable version with the expected filename for this machi
 
 Honkai Impact 3rd · Honkai: Star Rail · Genshin Impact · Zenless Zone Zero · Arknights: Endfield · Neverness to Everness · Girls' Frontline 2: Exilium · Silver Palace · Wuthering Waves · Blue Archive · Reverse: 1999 · Idle Obelisk Miner
 
-The [plan and source matrix](docs/PLAN.md) explains the selection and verification criteria. The [catalog](internal/source/catalog.go) defines 23 public endpoints, including community JSON APIs, game guides, and RSS feeds. Nineteen are enabled by default. A combined page is requested once if any covered game is enabled. Results for disabled games are ignored. RSS only accepts recent, explicitly labelled offers. It cannot catch image-only announcements, closed Discord posts or every regional event.
+The [source matrix](docs/PLAN.md) covers **42 public endpoints** including community JSON APIs, game guides and RSS feeds. The [catalog](internal/source/catalog.go) enables 34 by default. Eight extra lists are opt-in because they can include older codes. The app requests each combined page once and ignores results for disabled games. RSS accepts recent, explicitly labelled offers. It cannot catch image-only announcements, closed Discord posts or every regional event.
 
-**Unknown** means the source supplied no reliable deadline. When current sources disagree, the earliest known deadline wins. A past deadline expires a code even while offline. Without a deadline, an explicit expired listing or repeated absence from a complete list can archive it. At least two successful checks an hour apart are needed for removal. A still-active list can keep it visible. A feed rolling over or a failed request never counts as removal. Sources can lag the game, and account eligibility, region or usage caps can affect redemption.
+The tracker matches codes within one game, ignoring case for comparison. It copies a published spelling, prefers descriptions with item quantities, and keeps server or cloud-save requirements. It never adds two publishers' reward totals together. More sources for a saved code do not trigger another discovery alert.
+
+**Unknown** means the source supplied no reliable deadline. The earliest current deadline wins and expires the code even while offline. A past deadline takes precedence over an undated guide. A new explicit deadline can extend an offer. Differences under one minute do not trigger another reminder.
+
+Without a deadline, a report of expiry or repeated absence can archive a code unless another enabled list still carries it. Removal takes two successful checks at least an hour apart. A failed request, a missing game section or an item rolling off RSS cannot remove a code. Eligibility, region and usage caps can still affect redemption.
 
 ## Local data and removal
 
@@ -58,7 +62,16 @@ To uninstall, turn off **Start at login**, save and quit from the tray. For an i
 
 ## Build locally
 
-Use Go 1.27.5 as specified in [go.mod](go.mod). Run from the repository root. The [Wails](https://v3.wails.io/getting-started/installation/) runtime and static frontend are embedded. No JavaScript build step is needed. The [Taskfile](Taskfile.yml) uses [Task v3](https://taskfile.dev/docs/installation) and CI runs Task 3.55.0.
+Use Go 1.27.5 as specified in [go.mod](go.mod). Run from the repository root. The [Wails](https://v3.wails.io/getting-started/installation/) runtime and static frontend are embedded. No JavaScript build step is needed. To bootstrap the pinned [Task](https://taskfile.dev/) runner using just Go, run the following commands. On Windows, use `./tooling/bin/task.exe`.
+
+```sh
+go -C tooling mod vendor
+go -C tooling build -mod=vendor -trimpath -o ./bin/ github.com/go-task/task/v3/cmd/task
+./tooling/bin/task setup
+./tooling/bin/task verify
+```
+
+In the rest of this guide, `task` stands for the local executable or an existing Task v3 installation. If Task is already available, start here.
 
 ```sh
 task setup
@@ -67,6 +80,16 @@ task build
 ```
 
 `task build` creates the universal app on macOS and both Windows executables elsewhere. Use `task build:windows` to cross-compile from a Mac or `task build:all` to produce all three packages on macOS. Run `task` to see every command.
+
+### Local Go tools
+
+The [tooling module](tooling/go.mod) pins Task, [BetterAlign](https://github.com/dkorunic/betteralign), [golangci-lint](https://golangci-lint.run/) and Mockery. The [tooling build tag](tooling/tooling.go) keeps their command packages visible to `go mod vendor`. The [Taskfile](Taskfile.yml) runs `go build -mod=vendor` on those packages without enabling the tag. Binaries live in `tooling/bin/`. No global installation or PATH change is needed.
+
+GoReleaser builds on demand from [tooling/release](tooling/release/go.mod) into the same bin directory. It needs a different version of a transitive glob library than golangci-lint. The two module graphs keep the application dependencies small. The generated vendor trees and binaries stay out of Git. The first run needs network access or a populated Go module cache. After vendoring, the builds use local source files.
+
+To update a command, change its version in the owning module, run `go mod tidy` there and commit the module files. Run `task tooling` or `task tooling:release` to regenerate the affected vendor tree and binaries. Run `task verify` and `task release:check` before shipping tool changes.
+
+### Building without Task
 
 To build Windows binaries with Go alone, run the following commands.
 
@@ -84,7 +107,7 @@ Run `task dev` or `go run ./cmd/promocodes` for development with a separate **Pr
 
 The [Release workflow](.github/workflows/release.yml) runs on pushed version tags like `v1.2.3` or `v1.2.3-rc.1`. Each numeric component must be in the range 0–65535 for Windows version resources. Use canonical semantic versions with three numeric components and no build metadata. Prerelease tags publish a GitHub prerelease and are excluded from in-app updates.
 
-1. Run `task verify:all` on a desktop. On Windows with PowerShell 7, [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later and [GoReleaser](https://goreleaser.com/install/) v2.20.7, use `task release:snapshot` for a rehearsal with publishing disabled. This builds both executables and both installers under `dist/packages/` and verifies `dist/goreleaser/checksums.txt`.
+1. Run `task verify:all` on a desktop. On Windows with PowerShell 7 and [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later, use `task release:snapshot` for a rehearsal with publishing disabled. This builds the pinned GoReleaser, both executables and both installers, then verifies `dist/goreleaser/checksums.txt` against all four files in `dist/packages/`.
 2. Push the reviewed commit and wait for the Desktop checks. Create and push a new version tag on that commit. For example, the following commands publish version 1.2.3.
 
    ```sh
@@ -101,13 +124,18 @@ Branch and pull request builds only upload CI artifacts. To build for a specific
 
 ## Tests and verification
 
-The Go tests use [Testify](https://github.com/stretchr/testify) assertions and [Mockery](https://github.com/vektra/mockery) mocks for the scanner and updater. Mockery is pinned as a Go tool. After changing `tracker.Scanner` or `update.Engine`, run `task mocks` (or `go tool mockery`) and commit the regenerated test files with the interface. The [configuration](.mockery.yml) keeps generated code out of the application binaries.
+The Go tests use [Testify](https://github.com/stretchr/testify) assertions and [Mockery](https://github.com/vektra/mockery) mocks for the scanner and updater. After changing `tracker.Scanner` or `update.Engine`, run `task mocks` and commit the regenerated test files with the interface. The [configuration](.mockery.yml) keeps generated code out of the application binaries. The [architecture audit](docs/AUDIT.md) describes the boundaries and the behavior each suite protects.
 
 | Command | What it checks |
 | --- | --- |
 | `task test` | Offline Go tests |
 | `task test:race -- -count=3` | Repeat source, tracker and updater tests under the race detector |
-| `task verify` | Module checks, mock regeneration, Go formatting, vet and offline tests |
+| `task tooling` | Vendor and build the pinned Go development commands |
+| `task lint` | Validate the [lint configuration](.golangci.yml) and run golangci-lint on regular and smoke builds |
+| `task lint:fix` | Apply available lint fixes and format Go files |
+| `task align:check` | Report struct layout issues without editing files |
+| `task align` | Apply BetterAlign's safe fixes and recheck |
+| `task verify` | Check modules, mocks, formatting, alignment, lint including vet, and offline tests |
 | `task setup:ui` | Install the optional Playwright browsers with Bun |
 | `task test:ui` | UI flows, offline expiry and layout in Chromium and WebKit |
 | `task test:native` | Real windows and single-instance behavior with an isolated profile |
@@ -128,7 +156,9 @@ go run ./cmd/checksources -details
 go run -tags production,nativesmoke ./cmd/promocodes
 ```
 
-The source check makes live requests without writing library data. It reports parse and HTTP failures and exits nonzero on errors. Zero matches on an announcement feed is normal. The native smoke command opens and closes real windows using temporary fixtures. It checks used status, settings, hiding in the tray, reopening through a second launch and quitting on close. Run it in an interactive desktop session. Ordinary Go tests use offline fixtures and a local HTTPS server.
+The source check makes one pass over all endpoints without writing library data. It reports raw active counts per endpoint, then applies the desktop merge rules to a fresh default profile and reports unique active codes, deadlines and overlap. It exits nonzero on HTTP or parsing failures. A feed with no current announcements is normal.
+
+The native smoke command opens and closes real windows using temporary fixtures. It checks used status, settings, hiding in the tray, reopening through a second launch and quitting on close. Run it in an interactive desktop session. Ordinary Go tests use offline fixtures and a local HTTPS server.
 
 The Windows CI job also tests first-launch registration, opt-out, clipboard contents and native toast dispatch on a disposable GitHub runner. Local smoke tests leave login settings, the clipboard and notification permissions alone. Actual sign-in behavior and visible alerts depend on the machine and OS permissions.
 

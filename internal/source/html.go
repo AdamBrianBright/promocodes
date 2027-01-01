@@ -2,7 +2,6 @@ package source
 
 import (
 	"bytes"
-	"regexp"
 	"strings"
 	"time"
 
@@ -199,105 +198,13 @@ func parseObelisk(game string, body []byte, _ time.Time) ([]Listing, error) {
 		if len(cells) < 2 || !validCode(text(cells[0])) {
 			return nil, errLayout
 		}
-		reward := text(cells[1])
-		if len(cells) > 4 {
-			notes := text(cells[4])
-			if strings.Contains(notes, "cloud saving turned on") {
-				reward += " (cloud save required)"
-			}
+		x := Listing{Game: game, Code: text(cells[0]), Rewards: text(cells[1]), Expired: status == "expired"}
+		if len(cells) > 4 && strings.Contains(text(cells[4]), "cloud saving turned on") {
+			x.Condition = "cloud save required"
 		}
-		items = append(items, Listing{Game: game, Code: text(cells[0]), Rewards: reward, Expired: status == "expired"})
+		items = append(items, x)
 	}
 	if len(items) == 0 {
-		return nil, errLayout
-	}
-	return items, nil
-}
-
-var (
-	guideRow = regexp.MustCompile(`^([a-zA-Z0-9._-]+)\s*(?:[:–—-]\s*|(\())(.*)$`)
-	newLabel = regexp.MustCompile(`(?i)\s*\(\s*new!?\s*\)\s*$`)
-)
-
-// Follow a recognized heading only as far as its list. In particular, a later
-// list of redemption instructions or related stories must never become codes.
-func parseGuide(game string, body []byte, _ time.Time) ([]Listing, error) {
-	doc, err := html.Parse(bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	var items []Listing
-	var active, expired, recognized bool
-	for n := range doc.Descendants() {
-		if n.Type != html.ElementNode {
-			continue
-		}
-		switch n.Data {
-		case "h2", "h3", "h4", "p":
-			if n.Data == "p" && game != "reverse" && !active {
-				continue
-			}
-			label := strings.ToLower(text(n))
-			if active && (strings.Contains(label, "no active codes") || strings.Contains(label, "no working codes")) {
-				recognized = true
-			}
-			if n.Data == "p" && game != "reverse" {
-				continue
-			}
-			heading := strings.Contains(label, "codes")
-			switch game {
-			case "reverse":
-				active = strings.Contains(label, "new reverse: 1999 codes") || strings.HasPrefix(label, "active reverse: 1999 codes")
-			case "gfl2":
-				active = strings.HasPrefix(label, "active girls frontline 2") && heading
-				// Pocket Gamer uses a plain line after this heading and
-				// mixes vertical bars with a standalone capital I.
-				if label == "expired" && n.NextSibling != nil && n.NextSibling.Type == html.TextNode {
-					line := strings.ReplaceAll(n.NextSibling.Data, " I ", "|")
-					for part := range strings.SplitSeq(line, "|") {
-						code := strings.TrimSpace(part)
-						if validCode(code) && code == strings.ToUpper(code) {
-							items = append(items, Listing{Game: game, Code: code, Expired: true})
-						}
-					}
-				}
-			default:
-				active = strings.HasPrefix(label, "all new ") && heading
-			}
-			expired = strings.HasPrefix(label, "expired") && heading
-		case "ul", "ol":
-			if !active && !expired {
-				continue
-			}
-			for li := range n.ChildNodes() {
-				if li.Type != html.ElementNode || li.Data != "li" {
-					continue
-				}
-				line := text(li)
-				if expired {
-					if validCode(line) {
-						items = append(items, Listing{Game: game, Code: line, Expired: true})
-					}
-					continue
-				}
-				m := guideRow.FindStringSubmatch(line)
-				if m == nil || !validCode(m[1]) {
-					continue
-				}
-				if button := child(li, "button"); button != nil && attr(button, "data-copy-text") != "" && attr(button, "data-copy-text") != m[1] {
-					return nil, errLayout
-				}
-				recognized = true
-				reward := clean(newLabel.ReplaceAllString(m[2]+m[3], ""))
-				if strings.EqualFold(reward, "rewards") {
-					reward = ""
-				}
-				items = append(items, Listing{Game: game, Code: m[1], Rewards: reward})
-			}
-			active, expired = false, false
-		}
-	}
-	if !recognized {
 		return nil, errLayout
 	}
 	return items, nil

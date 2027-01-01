@@ -9,8 +9,9 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/AdamBrianBright/promocodes/internal/release"
 	"github.com/wailsapp/wails/v3/pkg/updater"
+
+	"github.com/AdamBrianBright/promocodes/internal/release"
 )
 
 type nativeEngine struct {

@@ -117,27 +117,33 @@ on('wails:updater:download-progress', event => {
   if (p?.total > 0) $('#update-progress').value = 100 * p.written / p.total;
 });
 
-function bulk(id, entries, redraw) {
+function bulk(id, entries, redraw, filtered = false) {
   const header = el('div','bulk');
-  const selected = entries.filter(e => prefs[id][e.id]).length;
-  header.append(el('strong','',selected + ' of ' + entries.length + ' enabled'));
-  for (const [label, enabled] of [['Enable all',true],['Disable all',false]]) {
+  const count = el('strong');
+  count.setAttribute('aria-live','polite');
+  const sync = () => {
+    const selected = entries.filter(e => prefs[id][e.id]).length;
+    count.textContent = entries.length ? selected + ' of ' + entries.length + ' enabled' : 'No matching sources';
+  };
+  sync();
+  header.append(count);
+  if (!entries.length) return {header, sync};
+  for (const enabled of [true,false]) {
+    const label = (enabled ? 'Enable ' : 'Disable ') + (filtered ? 'shown' : 'all');
     header.append(button('link', label + ' ' + id, () => {
       entries.forEach(e => { prefs[id][e.id] = enabled; });
       redraw();
     },label));
   }
-  return header;
+  return {header, sync};
 }
 
 function drawGames() {
   const games = [...data.games].sort((a,b) => a.name.localeCompare(b.name));
-  const top = bulk('games', games, drawGames);
-  $('#games').replaceChildren(top, ...games.map(g => {
+  const {header, sync} = bulk('games', games, drawGames);
+  $('#games').replaceChildren(header, ...games.map(g => {
     const active = data.sites.filter(s => prefs.sources[s.id] && s.games.includes(g.id)).length;
-    const label = option(g.id, prefs.games, g.name, '', glyph(g.id), () => {
-      top.firstChild.textContent = games.filter(g => prefs.games[g.id]).length + ' of ' + games.length + ' enabled';
-    });
+    const label = option(g.id, prefs.games, g.name, '', glyph(g.id), sync);
     label.lastChild.before(el('small',active ? '' : 'problem', active + (active === 1 ? ' source' : ' sources')));
     return label;
   }));
@@ -145,15 +151,18 @@ function drawGames() {
 
 function drawSources() {
   const names = new Map(data.games.map(g => [g.id,g.name]));
-  const sites = [...data.sites].sort((a,b) => a.name.localeCompare(b.name) || names.get(a.games[0]).localeCompare(names.get(b.games[0])));
-  const top = bulk('sources',sites,drawSources);
+  const query = $('#source-filter').value.trim().toLowerCase();
+  const sites = data.sites.filter(s => [s.name, s.kind, ...s.games.map(id => names.get(id))]
+    .some(value => value.toLowerCase().includes(query)))
+    .sort((a,b) => a.name.localeCompare(b.name) || names.get(a.games[0]).localeCompare(names.get(b.games[0])));
+  const {header, sync} = bulk('sources',sites,drawSources,!!query);
   const rows = sites.map(s => {
     const h = data.health[s.id];
     const games = s.games.map(id => names.get(id)).join(', ');
     const title = s.name + ' · ' + games;
     const row = el('div','site');
     const label = option(s.id,prefs.sources,title,'',null,() => {
-      top.firstChild.textContent = sites.filter(s => prefs.sources[s.id]).length + ' of ' + sites.length + ' enabled';
+      sync();
       status();
     });
     const text = label.firstChild;
@@ -178,8 +187,8 @@ function drawSources() {
     row.append(label,open);
     return row;
   });
-  const note = el('p','source-note','Extra lists can include older codes. Disabling a source stops requests and keeps your saved history.');
-  $('#sources').replaceChildren(top,note,...rows);
+  $('#source-actions').replaceChildren(header);
+  $('#source-list').replaceChildren(...rows);
 }
 
 async function start() {
@@ -190,6 +199,7 @@ async function start() {
     data = next;
     prefs = data.settings;
     savedPrefs = JSON.stringify(prefs);
+    $('#source-filter').value = '';
     $('#error').hidden = true;
     $('#version').textContent = 'Promocodes · ' + data.version;
     general();
@@ -231,11 +241,22 @@ $('#test').onclick = async () => {
   finally { syncReminders(); }
 };
 $('#minutes').oninput = () => { if ($('#minutes').checkValidity()) $('#error').hidden = true; };
+function filterSources() {
+  $('main').scrollTop = 0;
+  if (data) drawSources();
+}
+$('#source-filter').oninput = filterSources;
 $('#cancel').onclick = close;
 $('#save').onclick = save;
 for (const b of $$('[data-page]')) b.onclick = () => navigate(b.dataset.page);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') close();
+  if (e.key === 'Escape') {
+    if (page === 'sources' && $('#source-filter').value) {
+      e.preventDefault();
+      $('#source-filter').value = '';
+      filterSources();
+    } else close();
+  }
   if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); $('#save').click(); }
 });
 on('settings:open',start);

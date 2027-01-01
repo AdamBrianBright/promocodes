@@ -8,32 +8,33 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+
 	"github.com/AdamBrianBright/promocodes/internal/source"
 	"github.com/AdamBrianBright/promocodes/internal/tracker"
 	"github.com/AdamBrianBright/promocodes/internal/update"
-	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 // Desktop is the only service exposed to the embedded UI. All URLs and
 // clipboard values are resolved from the catalog or the stored library.
 type Desktop struct {
+	updateInitErr error
+	notifyInitErr error
 	app           *application.App
 	tracker       *tracker.Tracker
 	main          *application.WebviewWindow
 	updates       *update.Manager
-	updateInitErr error
+	settings      *application.WebviewWindow
+	notifier      *notifications.NotificationService
+	page          string
+	startupError  string
+	windowMu      sync.Mutex
+	configMu      sync.Mutex
+	notifyMu      sync.Mutex
 	hidden        atomic.Bool
 	settingsOpen  atomic.Bool
-	windowMu      sync.Mutex
-	settings      *application.WebviewWindow
-	page          string
 	first         bool
-	configMu      sync.Mutex
-	startupError  string
-	notifyMu      sync.Mutex
-	notifier      *notifications.NotificationService
-	notifyInitErr error
 }
 
 func (d *Desktop) ServiceStartup(ctx context.Context, options application.ServiceOptions) error {
@@ -49,6 +50,7 @@ func (d *Desktop) ServiceStartup(ctx context.Context, options application.Servic
 		}
 	}
 	p := d.tracker.Settings()
+	wasEnabled := p.StartAtLogin
 	var err error
 	switch {
 	case version == "dev":
@@ -69,12 +71,14 @@ func (d *Desktop) ServiceStartup(ctx context.Context, options application.Servic
 	if err != nil {
 		d.startupError = err.Error()
 	}
-	if d.first || p.StartAtLogin != d.tracker.Settings().StartAtLogin {
-		if err := d.tracker.Configure(p); err != nil && d.first && p.StartAtLogin {
-			_ = d.startup(false)
-		}
+	if !d.first && p.StartAtLogin == wasEnabled {
+		return nil
 	}
-	return nil
+	err = d.tracker.Configure(p)
+	if err != nil && d.first && p.StartAtLogin {
+		return errors.Join(err, d.startup(false))
+	}
+	return err
 }
 
 func (d *Desktop) ServiceShutdown() error {
@@ -97,10 +101,10 @@ func (d *Desktop) startup(enable bool) error {
 func (d *Desktop) changed() { d.app.Event.Emit("library:changed") }
 
 type View struct {
-	tracker.Snapshot
 	Version      string `json:"version"`
 	Page         string `json:"page"`
 	StartupError string `json:"startupError,omitempty"`
+	tracker.Snapshot
 }
 
 func (d *Desktop) Snapshot() View {
@@ -152,15 +156,14 @@ func (d *Desktop) SetUsed(id string, used bool) error {
 }
 
 func (d *Desktop) CopyCode(id string) error {
-	for _, e := range d.tracker.Snapshot().Codes {
-		if e.ID == id {
-			if d.app.Clipboard.SetText(e.Code) {
-				return nil
-			}
-			return errors.New("could not write to the clipboard")
-		}
+	code, err := d.tracker.Code(id)
+	if err != nil {
+		return err
 	}
-	return errors.New("code no longer available")
+	if !d.app.Clipboard.SetText(code) {
+		return errors.New("could not write to the clipboard")
+	}
+	return nil
 }
 
 func (d *Desktop) OpenSource(id string) error {

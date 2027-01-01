@@ -9,10 +9,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/AdamBrianBright/promocodes/internal/source"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AdamBrianBright/promocodes/internal/source"
 )
 
 var (
@@ -35,12 +36,8 @@ func batch(s source.Site, xs ...source.Listing) source.Result {
 	return source.Result{Site: s, Items: xs, Cache: source.Cache{ETag: "test"}}
 }
 
-func library() state {
-	return state{Version: 1, Settings: Defaults(), Records: map[string]record{}, Health: map[string]Health{}}
-}
-
 func TestMerge(t *testing.T) {
-	s := library()
+	s := newState()
 	a, b, c, d := promo, promo, promo, promo
 	a.ExpiresAt = now.Add(time.Hour)
 	b.Code, b.Rewards = "REALCASE", "less detail"
@@ -68,7 +65,7 @@ func TestMerge(t *testing.T) {
 }
 
 func TestMissingEvidence(t *testing.T) {
-	s := library()
+	s := newState()
 	id := idFor(promo.Game, promo.Code)
 	s.merge([]source.Result{batch(api, promo)}, now)
 	before := s.copy()
@@ -94,7 +91,7 @@ func TestMissingEvidence(t *testing.T) {
 }
 
 func TestCachedDeadlineAndRewards(t *testing.T) {
-	s := library()
+	s := newState()
 	id := idFor(promo.Game, promo.Code)
 	a, b := promo, promo
 	a.ExpiresAt = now.Add(2 * time.Hour)
@@ -121,7 +118,7 @@ func TestCachedDeadlineAndRewards(t *testing.T) {
 }
 
 func TestFeedAndDisabledGames(t *testing.T) {
-	s := library()
+	s := newState()
 	feed := site("steam-wuwa")
 	x := promo
 	x.Game = "wuwa"
@@ -135,7 +132,7 @@ func TestFeedAndDisabledGames(t *testing.T) {
 }
 
 func TestReminderRules(t *testing.T) {
-	s := library()
+	s := newState()
 	x := promo
 	x.ExpiresAt = now.Add(25 * time.Hour)
 	input := []source.Result{batch(api, x)}
@@ -204,9 +201,9 @@ func TestPersistence(t *testing.T) {
 	assert.False(t, tr.Settings().Notifications)
 	require.NoError(t, tr.SetUsed(id, false))
 	assert.Zero(t, tr.Snapshot().Codes[0].UsedAt)
-	assert.Error(t, tr.SetUsed("unknown", true))
+	require.Error(t, tr.SetUsed("unknown", true))
 	p.Minutes = 0
-	assert.Error(t, tr.Configure(p))
+	require.Error(t, tr.Configure(p))
 	p.Minutes = 30
 	require.NoError(t, tr.Configure(p))
 	assert.Empty(t, tr.Snapshot().Codes, "disabled game")
@@ -260,7 +257,7 @@ func TestIncompleteFileAndNewSources(t *testing.T) {
 		_, _, err := Open(path, nil)
 		require.ErrorContains(t, err, "incomplete saved data")
 	}
-	s := library()
+	s := newState()
 	delete(s.Settings.Sources, "gachafans")
 	s.Settings.Sources["tooltip"] = false
 	require.NoError(t, save(path, s))
@@ -269,6 +266,57 @@ func TestIncompleteFileAndNewSources(t *testing.T) {
 	assert.False(t, first)
 	assert.True(t, tr.Settings().Sources["gachafans"])
 	assert.False(t, tr.Settings().Sources["tooltip"])
+}
+
+func TestLegacyLibraryPreservesSpellingOptOutsAndArchive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.json")
+	s := newState()
+	old := promo
+	old.Expired = true
+	id := idFor(old.Game, old.Code)
+	s.merge([]source.Result{batch(api, old)}, now)
+	r := s.Records[id]
+	r.UsedAt, r.RemindedFor = now, now.Add(time.Hour)
+	r.Evidence[api.ID] = evidence{Expired: true, Rewards: old.Rewards}
+	r.Expired = ""
+	s.Records[id] = r
+	delete(s.Settings.Sources, "gfl2-help")
+	delete(s.Settings.Sources, "mafi-gfl2")
+	s.Settings.Sources[api.ID] = false
+	require.NoError(t, save(path, s))
+	tr, first, err := Open(path, nil)
+	require.NoError(t, err)
+	assert.False(t, first)
+	assert.True(t, tr.Settings().Sources["gfl2-help"])
+	assert.False(t, tr.Settings().Sources["mafi-gfl2"])
+	assert.False(t, tr.Settings().Sources[api.ID])
+	assert.Equal(t, "Reported expired", tr.Snapshot().Codes[0].Expired)
+	assert.Equal(t, r.RemindedFor, tr.data.Records[id].RemindedFor)
+	assert.Equal(t, r.UsedAt, tr.data.Records[id].UsedAt)
+	code, err := tr.Code(id)
+	require.NoError(t, err)
+	assert.Equal(t, old.Code, code)
+	p := tr.Settings()
+	p.Games[old.Game] = false
+	require.NoError(t, tr.Configure(p))
+	_, err = tr.Code(id)
+	require.Error(t, err)
+	r.Evidence[api.ID] = evidence{Code: "WRONG"}
+	require.NoError(t, save(path, s))
+	_, _, err = Open(path, nil)
+	require.ErrorContains(t, err, "does not match")
+}
+
+func TestOnlyAffectedSourceValidatorsReset(t *testing.T) {
+	tr := openNew(t, filepath.Join(t.TempDir(), "state.json"), nil)
+	unrelated := site("gfl2-help")
+	tr.data.merge([]source.Result{batch(other, promo), batch(api, promo), batch(unrelated)}, now)
+	p := tr.Settings()
+	p.Games[promo.Game] = false
+	require.NoError(t, tr.Configure(p))
+	assert.Zero(t, tr.data.Health[api.ID].Cache)
+	assert.Zero(t, tr.data.Health[other.ID].Cache)
+	assert.Equal(t, "test", tr.data.Health[unrelated.ID].Cache.ETag)
 }
 
 // Block the next scan inside the generated mock so that tests can change
@@ -295,7 +343,7 @@ func TestScanDoesNotOverwriteEdits(t *testing.T) {
 	tr.scan(t.Context(), nothing)
 	alerts := pendingScan(t, tr, scanner, batch(api, promo), func(cache map[string]source.Cache) {
 		assert.Equal(t, "test", cache[api.ID].ETag)
-		assert.NoError(t, tr.SetUsed(idFor(promo.Game, promo.Code), true))
+		require.NoError(t, tr.SetUsed(idFor(promo.Game, promo.Code), true))
 		tr.Refresh()
 	})
 	assert.Empty(t, alerts)

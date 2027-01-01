@@ -8,13 +8,74 @@ tasks:
   default:
     silent: true
     cmds:
-      - task --list
+      - '"{{.TASK_EXE}}" --list'
 
   setup:
-    desc: Download and verify Go dependencies and the pinned Mockery tool
+    desc: Prepare the application and local development tools
     cmds:
       - go mod download
       - go mod verify
+      - task: tooling
+
+  tooling:
+    desc: Build Task, BetterAlign, golangci-lint and Mockery into tooling/bin
+    cmds:
+      - task: tooling:task
+      - task: tooling:dev
+
+  tooling:vendor: &vendor
+    desc: Prepare the pinned development tool sources
+    dir: tooling
+    run: once
+    method: timestamp
+    sources: [go.mod, go.sum, tooling.go]
+    generates: [vendor/modules.txt]
+    env: {GOWORK: 'off'}
+    cmds:
+      - go mod verify
+      - go mod vendor
+
+  tooling:task:
+    desc: Build the local Task runner
+    deps: [tooling:vendor]
+    dir: tooling
+    method: timestamp
+    sources: [vendor/modules.txt]
+    generates: ['bin/task{{exeExt}}']
+    env: {GOWORK: 'off'}
+    cmds:
+      - go build -mod=vendor -trimpath -o ./bin/ github.com/go-task/task/v3/cmd/task
+
+  tooling:dev:
+    deps: [tooling:vendor]
+    dir: tooling
+    run: once
+    method: timestamp
+    sources: [vendor/modules.txt]
+    generates: ['bin/betteralign{{exeExt}}', 'bin/golangci-lint{{exeExt}}', 'bin/mockery{{exeExt}}']
+    env: {GOWORK: 'off'}
+    cmds:
+      - >-
+        go build -mod=vendor -trimpath -o ./bin/
+        github.com/dkorunic/betteralign/cmd/betteralign
+        github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+        github.com/vektra/mockery/v3
+
+  tooling:release:vendor:
+    <<: *vendor
+    desc: Prepare the pinned release tool sources
+    dir: tooling/release
+
+  tooling:release:
+    desc: Build GoReleaser from its separate dependency graph
+    deps: [tooling:release:vendor]
+    dir: tooling/release
+    method: timestamp
+    sources: [vendor/modules.txt]
+    generates: ['../bin/goreleaser{{exeExt}}']
+    env: {GOWORK: 'off'}
+    cmds:
+      - go build -mod=vendor -trimpath -o ../bin/ github.com/goreleaser/goreleaser/v2
 
   setup:ui:
     desc: Install the optional browser test dependencies
@@ -30,8 +91,9 @@ tasks:
 
   mocks:
     desc: Regenerate the test-only Testify mocks
+    deps: [tooling:dev]
     cmds:
-      - go tool mockery
+      - ./tooling/bin/mockery{{exeExt}}
 
   mocks:check:
     desc: Regenerate mocks and check for unstaged changes
@@ -41,26 +103,52 @@ tasks:
       - git diff --exit-code -- internal/tracker/mock_scanner_test.go internal/update/mock_engine_test.go
 
   fmt:
-    desc: Format Go files
+    desc: Format Go files and group imports
+    deps: [tooling:dev]
     cmds:
-      - gofmt -w build cmd internal
+      - ./tooling/bin/golangci-lint{{exeExt}} fmt ./...
+      - gofmt -w tooling/tooling.go tooling/release/tooling.go
 
   fmt:check:
     desc: Check Go formatting without changing files
     cmds:
       - |
-        files=$(gofmt -l build cmd internal) || exit 1
+        files=$(gofmt -l build cmd internal tooling/tooling.go tooling/release/tooling.go) || exit 1
         if [ -n "$files" ]; then
           echo "$files"
           echo 'Run task fmt to format these files.'
           exit 1
         fi
 
-  lint:
-    desc: Vet the application and native test harness
+  align:
+    desc: Apply safe struct layout improvements and inspect any remaining findings
+    deps: [tooling:dev]
     cmds:
-      - go vet ./...
-      - go vet -tags production,nativesmoke ./cmd/promocodes
+      # The analysis driver returns 3 for findings even after applying them.
+      - ./tooling/bin/betteralign{{exeExt}} -apply ./... || [ "$?" -eq 3 ]
+      - task: align:check
+
+  align:check:
+    desc: Check struct layouts without modifying files
+    deps: [tooling:dev]
+    cmds:
+      - ./tooling/bin/betteralign{{exeExt}} ./...
+
+  lint:
+    desc: Lint the application, tests and native smoke harnesses
+    deps: [tooling:dev]
+    cmds:
+      - ./tooling/bin/golangci-lint{{exeExt}} config verify
+      - ./tooling/bin/golangci-lint{{exeExt}} run ./...
+      - ./tooling/bin/golangci-lint{{exeExt}} run --build-tags production,nativesmoke,updatesmoke ./cmd/promocodes ./internal/update
+
+  lint:fix:
+    desc: Apply automatic lint fixes and format Go files
+    deps: [tooling:dev]
+    cmds:
+      - ./tooling/bin/golangci-lint{{exeExt}} run --fix ./...
+      - ./tooling/bin/golangci-lint{{exeExt}} run --fix --build-tags production,nativesmoke,updatesmoke ./cmd/promocodes ./internal/update
+      - task: fmt
 
   test:
     desc: Run offline Go tests
@@ -95,12 +183,15 @@ tasks:
       - go run ./cmd/checksources {{.CLI_ARGS}}
 
   verify:
-    desc: Verify dependencies, generated mocks, formatting, vet and offline tests
+    desc: Verify dependencies, mocks, formatting, alignment, lint and offline tests
     cmds:
       - go mod verify
       - go mod tidy -diff
+      - go -C tooling mod verify
+      - go -C tooling mod tidy -diff
       - task: mocks:check
       - task: fmt:check
+      - task: align:check
       - task: lint
       - task: test
 
@@ -137,12 +228,14 @@ tasks:
 
   release:check:
     desc: Validate the GoReleaser configuration
+    deps: [tooling:release]
     cmds:
-      - goreleaser check
+      - go -C tooling/release mod tidy -diff
+      - ./tooling/bin/goreleaser{{exeExt}} check
 
   release:snapshot:
     desc: Build and verify Windows executables and installers without publishing
     cmds:
       - task: release:check
-      - goreleaser release --snapshot --clean
+      - ./tooling/bin/goreleaser{{exeExt}} release --snapshot --clean
       - pwsh -NoProfile -NonInteractive -File ./build/verify-checksums.ps1

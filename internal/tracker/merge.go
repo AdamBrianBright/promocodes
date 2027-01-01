@@ -1,24 +1,31 @@
 package tracker
 
 import (
-	"fmt"
 	"maps"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/AdamBrianBright/promocodes/internal/source"
 )
 
-// A scan merges into the latest state, including edits made while requests
-// were in flight. Per-source evidence prevents a missing secondary listing
-// from hiding a code that another list still carries.
+// A successful list check is evidence of absence only for games it covered.
+// A failed request, a paused source or an item rolling off RSS never counts.
+type check struct {
+	items     map[string]source.Listing
+	games     map[string]bool
+	unchanged bool
+}
+
+// Preview returns active codes for a fresh default profile without writing
+// a library, sending alerts or performing another network request.
+func Preview(results []source.Result, now time.Time) []Entry {
+	s := newState()
+	return s.merge(results, now)
+}
+
+// Merge into the latest state so in-flight requests cannot revert user edits.
 func (s *state) merge(results []source.Result, now time.Time) []Entry {
-	for _, r := range s.Records {
-		r.Evidence = maps.Clone(r.Evidence)
-		s.Records[r.ID] = r
-	}
-	created := map[string]bool{}
+	checks := make(map[string]check)
+	created := make(map[string]bool)
 	for _, result := range results {
 		site := result.Site
 		if !s.Settings.enabled(site) {
@@ -32,136 +39,107 @@ func (s *state) merge(results []source.Result, now time.Time) []Entry {
 			continue
 		}
 		h.Success, h.Error, h.Cache = now, "", result.Cache
-		seen := map[string]bool{}
-		games := map[string]bool{}
+		c := check{unchanged: result.Unchanged}
 		if !result.Unchanged {
-			h.Count = 0
-			for _, x := range result.Items {
-				if !s.Settings.Games[x.Game] {
-					continue
-				}
-				id := idFor(x.Game, x.Code)
-				if seen[id] {
-					continue
-				}
-				seen[id], games[x.Game] = true, true
-				if _, ok := s.Records[id]; !ok {
-					created[id] = true
-				}
-				s.observe(site, x, now)
-				if !x.Expired {
-					if x.ExpiresAt.IsZero() || x.ExpiresAt.After(now) {
-						h.Count++
-					}
-				}
-			}
+			c = collect(result, s.Settings.Games)
+			h.Count = s.observe(site, c.items, created, now)
+		}
+		if site.Kind != "RSS" {
+			checks[site.ID] = c
 		}
 		s.Health[site.ID] = h
-		if site.Kind == "RSS" {
-			continue
-		}
-		for id, r := range s.Records {
-			e, known := r.Evidence[site.ID]
-			if !known || seen[id] || e.Expired || e.Removed || !s.Settings.Games[r.Game] {
-				continue
-			}
-			// A missing section of a multi-game page may reflect a layout change.
-			if !result.Unchanged && len(site.Games) > 1 && !games[r.Game] {
-				continue
-			}
-			if e.MissingSince.IsZero() {
-				if result.Unchanged {
-					continue
-				}
-				e.MissingSince = now
-			} else if now.Sub(e.MissingSince) >= time.Hour {
-				e.Removed = true
-			}
-			r.Evidence[site.ID] = e
-		}
 	}
-	s.LastScan = now
+
 	var discovered []Entry
 	for id, r := range s.Records {
-		r.reconcile()
+		if !s.Settings.Games[r.Game] {
+			continue
+		}
+		r.checkAbsences(checks, now)
+		r.reconcile(s.Settings, now)
 		s.Records[id] = r
-		if created[id] && r.UsedAt.IsZero() && r.expiry(now) == "" {
+		if created[id] && r.expiry(now) == "" {
 			discovered = append(discovered, r.Entry)
 		}
 	}
+	s.LastScan = now
 	return discovered
 }
 
-type Alert struct {
-	Title string
-	Body  string
-}
-
-func makeAlert(entries []Entry, reminder bool) Alert {
-	slices.SortFunc(entries, func(a, b Entry) int {
-		if a.ExpiresAt.IsZero() != b.ExpiresAt.IsZero() {
-			if a.ExpiresAt.IsZero() {
-				return 1
-			}
-			return -1
-		}
-		if c := a.ExpiresAt.Compare(b.ExpiresAt); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	first := entries[0]
-	game := source.GameName(first.Game)
-	title := "New code for " + game
-	if reminder {
-		title = game + " code expires soon"
+func collect(result source.Result, enabled map[string]bool) check {
+	c := check{items: make(map[string]source.Listing, len(result.Items)), games: make(map[string]bool)}
+	if len(result.Site.Games) == 1 {
+		c.games[result.Site.Games[0]] = true
 	}
-	body := first.Code
-	if len(entries) > 1 {
-		title = fmt.Sprintf("%d new codes", len(entries))
-		if reminder {
-			title = fmt.Sprintf("%d codes expire soon", len(entries))
-		}
-		body = game + " · " + body
-	}
-	if !first.ExpiresAt.IsZero() {
-		body += " · Expires " + first.ExpiresAt.Local().Format("Jan 2, 15:04 MST")
-	} else if len(entries) == 1 {
-		body += " · Expiry unknown"
-	}
-	if len(entries) > 1 {
-		body += fmt.Sprintf(" · +%d more", len(entries)-1)
-	}
-	return Alert{Title: title, Body: body}
-}
-
-// Record reminder decisions in the same transaction as the scan. Discoveries
-// already inside the warning window should generate only one notification.
-func (s *state) alerts(now time.Time, discovered []Entry) []Alert {
-	if !s.Settings.Notifications {
-		return nil
-	}
-	var alerts []Alert
-	if len(discovered) > 0 {
-		alerts = append(alerts, makeAlert(discovered, false))
-	}
-	if !s.Settings.Reminders {
-		return alerts
-	}
-	var due []Entry
-	for id, r := range s.Records {
-		if !s.Settings.Games[r.Game] || !r.UsedAt.IsZero() || r.ExpiresAt.IsZero() || r.ExpiresAt.Sub(now) > 24*time.Hour ||
-			r.RemindedFor.Sub(r.ExpiresAt).Abs() < time.Minute || r.expiry(now) != "" {
+	for _, item := range result.Items {
+		if !enabled[item.Game] {
 			continue
 		}
-		r.RemindedFor = r.ExpiresAt
+		c.games[item.Game] = true
+		id := idFor(item.Game, item.Code)
+		if prior, ok := c.items[id]; ok {
+			item = combine(prior, item)
+		}
+		c.items[id] = item
+	}
+	return c
+}
+
+func (s *state) observe(site source.Site, items map[string]source.Listing, created map[string]bool, now time.Time) int {
+	count := 0
+	for id, item := range items {
+		r, exists := s.Records[id]
+		if !exists {
+			created[id] = true
+			r.Entry = Entry{ID: id, Game: item.Game, Code: item.Code, Found: now}
+		}
+		if item.ExpiresAt.IsZero() {
+			item.ExpiresAt = r.Evidence[site.ID].ExpiresAt
+		}
+		r.setEvidence(site.ID, evidence{Code: item.Code, Rewards: item.Rewards, Condition: item.Condition,
+			Feed: site.Kind == "RSS", Expired: item.Expired, ExpiresAt: item.ExpiresAt.UTC()})
 		s.Records[id] = r
-		if !slices.ContainsFunc(discovered, func(d Entry) bool { return d.ID == id }) {
-			due = append(due, r.Entry)
+		if item.Active(now) {
+			count++
 		}
 	}
-	if len(due) > 0 {
-		alerts = append(alerts, makeAlert(due, true))
+	return count
+}
+
+// A state copy shares immutable evidence with the last successful save.
+// Copy a map only when this observation would actually change it.
+func (r *record) setEvidence(site string, next evidence) {
+	if before, ok := r.Evidence[site]; ok && before == next {
+		return
 	}
-	return alerts
+	if r.Evidence == nil {
+		r.Evidence = make(map[string]evidence)
+	} else {
+		r.Evidence = maps.Clone(r.Evidence)
+	}
+	r.Evidence[site] = next
+}
+
+func (r *record) checkAbsences(checks map[string]check, now time.Time) {
+	for site, e := range r.Evidence {
+		c, ok := checks[site]
+		if !ok || e.Expired || e.Removed {
+			continue
+		}
+		if _, seen := c.items[r.ID]; seen {
+			continue
+		}
+		switch {
+		case !c.unchanged && !c.games[r.Game]:
+			// A 304 for this partial page cannot confirm an earlier absence.
+			e.MissingSince = time.Time{}
+		case e.MissingSince.IsZero():
+			if !c.unchanged {
+				e.MissingSince = now
+			}
+		case now.Sub(e.MissingSince) >= time.Hour:
+			e.Removed = true
+		}
+		r.setEvidence(site, e)
+	}
 }

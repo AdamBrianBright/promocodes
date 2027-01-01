@@ -28,7 +28,7 @@ jobs:
   publish:
     needs: verify
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
@@ -36,7 +36,7 @@ jobs:
       - name: Check out the workflow's packaging tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: tooling
+          path: packaging
           persist-credentials: false
       - name: Check out the exact application commit that passed verification
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,14 +58,21 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: source/go.mod
-          cache-dependency-path: source/go.sum
+          cache-dependency-path: |
+            source/go.sum
+            packaging/tooling/release/go.sum
+      - name: Build the pinned GoReleaser from vendored sources
+        working-directory: packaging/tooling/release
+        run: |
+          go mod verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go mod vendor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -mod=vendor -trimpath -o ../bin/ github.com/goreleaser/goreleaser/v2
       - name: Build and publish Windows executables, installers and checksums
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: v2.20.7
-          workdir: source
-          args: release --clean --config ../tooling/.goreleaser.yml
+        working-directory: source
+        run: ../packaging/tooling/bin/goreleaser.exe release --clean --config ../packaging/.goreleaser.yml
         env:
-          PROMOCODES_TOOLS: ../tooling
+          PROMOCODES_TOOLS: ../packaging
           GORELEASER_CURRENT_TAG: ${{ inputs.tag || github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

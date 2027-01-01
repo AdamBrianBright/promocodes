@@ -18,14 +18,14 @@ func TestInstallTarget(t *testing.T) {
 		"promocodes", "/Applications/Other.app/Promocodes.app/Contents/MacOS/Promocodes",
 		"/Applications/Promocodes.app/Contents/MacOS/helper", "/usr/local/Contents/MacOS/Promocodes",
 	} {
-		_, err := installTarget(exe, "darwin")
-		assert.Error(t, err)
+		_, err = installTarget(exe, "darwin")
+		require.Error(t, err)
 	}
 	target, err = installTarget("Promocodes-arm64.exe", "windows")
 	require.NoError(t, err)
 	assert.Equal(t, "Promocodes-arm64.exe", target)
 	_, err = installTarget("Promocodes.dll", "windows")
-	assert.Error(t, err)
+	require.Error(t, err)
 }
 
 func TestRestartProtectsExistingBackup(t *testing.T) {

@@ -3,19 +3,23 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"debug/pe"
+	"errors"
 	"fmt"
 	"image/png"
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 
-	"github.com/AdamBrianBright/promocodes/internal/release"
 	"github.com/tc-hib/winres"
 	"github.com/tc-hib/winres/version"
+
+	"github.com/AdamBrianBright/promocodes/internal/release"
 )
 
 const icon = "cmd/promocodes/icon.png"
@@ -63,7 +67,9 @@ func build(args []string) error {
 }
 
 func run(env []string, name string, args ...string) error {
-	c := exec.Command(name, args...)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	c := exec.CommandContext(ctx, name, args...)
 	c.Env = append(os.Environ(), env...)
 	c.Stdout, c.Stderr = os.Stdout, os.Stderr
 	if err := c.Run(); err != nil {
@@ -84,13 +90,12 @@ func (b builder) compile(target, arch, dest string) error {
 	return run(env, "go", "build", "-trimpath", "-tags", "production", "-ldflags", flags, "-o", dest, "./cmd/promocodes")
 }
 
-func (b builder) windows(arch string, object winres.Arch, dest string) error {
-	f, err := os.Open(icon)
+func (b builder) windows(arch string, object winres.Arch, dest string) (result error) {
+	data, err := os.ReadFile(icon)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	img, err := png.Decode(f)
+	img, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -100,7 +105,7 @@ func (b builder) windows(arch string, object winres.Arch, dest string) error {
 	}
 	var rs winres.ResourceSet
 	// Wails loads resource 3 for the Windows notification icon.
-	if err := rs.SetIcon(winres.RT_ICON, ico); err != nil {
+	if err = rs.SetIcon(winres.RT_ICON, ico); err != nil {
 		return err
 	}
 	rs.SetManifest(winres.AppManifest{
@@ -111,7 +116,7 @@ func (b builder) windows(arch string, object winres.Arch, dest string) error {
 	for field, value := range map[string]string{
 		"ProductName": "Promocodes", "FileDescription": "Promocodes", "OriginalFilename": dest,
 	} {
-		if err := info.Set(0x409, field, value); err != nil {
+		if err = info.Set(0x409, field, value); err != nil {
 			return err
 		}
 	}
@@ -124,14 +129,9 @@ func (b builder) windows(arch string, object winres.Arch, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(path)
-	err = rs.WriteObject(out, object)
-	closeErr := out.Close()
-	if err != nil {
+	defer func() { result = errors.Join(result, os.Remove(path)) }()
+	if err = errors.Join(rs.WriteObject(out, object), out.Close()); err != nil {
 		return err
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	if dest == "" {
 		return run(nil, "go", "run", "-tags", "production,nativesmoke", "./cmd/promocodes", "--windows-ci")
@@ -144,25 +144,24 @@ func (b builder) windows(arch string, object winres.Arch, dest string) error {
 }
 
 func verifyWindows(arch, path, expectedVersion string) error {
-	exe, err := pe.Open(path)
-	if err != nil {
-		return err
-	}
-	defer exe.Close()
-	h, ok := exe.OptionalHeader.(*pe.OptionalHeader64)
-	if !ok || h.Subsystem != pe.IMAGE_SUBSYSTEM_WINDOWS_GUI || (arch == "amd64" && exe.Machine != pe.IMAGE_FILE_MACHINE_AMD64) || (arch == "arm64" && exe.Machine != pe.IMAGE_FILE_MACHINE_ARM64) {
-		return fmt.Errorf("%s is not a %s GUI executable", path, arch)
-	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
+	exe, err := pe.NewFile(f)
+	if err != nil {
+		return err
+	}
+	h, ok := exe.OptionalHeader.(*pe.OptionalHeader64)
+	if !ok || h.Subsystem != pe.IMAGE_SUBSYSTEM_WINDOWS_GUI || (arch == "amd64" && exe.Machine != pe.IMAGE_FILE_MACHINE_AMD64) || (arch == "arm64" && exe.Machine != pe.IMAGE_FILE_MACHINE_ARM64) {
+		return fmt.Errorf("%s is not a %s GUI executable", path, arch)
+	}
 	rs, err := winres.LoadFromEXE(f)
 	if err != nil {
 		return err
 	}
-	if _, err := rs.GetIcon(winres.RT_ICON); err != nil {
+	if _, err = rs.GetIcon(winres.RT_ICON); err != nil {
 		return err
 	}
 	manifest := rs.Get(winres.RT_MANIFEST, winres.ID(1), winres.LCIDDefault)
@@ -199,7 +198,7 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
 </dict></plist>
 `
 
-func (b builder) macOS() error {
+func (b builder) macOS() (result error) {
 	if runtime.GOOS != "darwin" {
 		return fmt.Errorf("the macOS build requires Xcode Command Line Tools on macOS")
 	}
@@ -207,7 +206,7 @@ func (b builder) macOS() error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { result = errors.Join(result, os.RemoveAll(tmp)) }()
 	app := filepath.Join(b.dir, "Promocodes.app")
 	contents := app + "/Contents"
 	iconset := filepath.Join(tmp, "Promocodes.iconset")

@@ -16,11 +16,12 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/updater"
+
 	"github.com/AdamBrianBright/promocodes/internal/source"
 	"github.com/AdamBrianBright/promocodes/internal/tracker"
 	"github.com/AdamBrianBright/promocodes/internal/update"
-	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 // Run on the main thread in an interactive desktop session. Probe the actual
@@ -44,26 +45,31 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	if err = errors.Join(runSmoke(dir, windowsCI), os.RemoveAll(dir)); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func runSmoke(dir string, windowsCI bool) error {
 	t, _, err := tracker.Open(filepath.Join(dir, "test.json"), fixtureScanner{})
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	p := t.Settings()
 	p.Notifications, p.StartAtLogin = false, false
-	if err := t.Configure(p); err != nil {
-		log.Fatal(err)
+	if err = t.Configure(p); err != nil {
+		return err
 	}
 	files := fstest.MapFS{}
 	list, err := fs.ReadDir(web, "ui")
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	for _, f := range list {
 		name := f.Name()
 		data, err := web.ReadFile("ui/" + name)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		if name == "library.js" {
 			data = append(data, libraryProbe...)
@@ -86,57 +92,75 @@ func main() {
 			return
 		}
 		go func() {
-			if t.Settings().Minutes != 45 || !t.Settings().AutoUpdate || len(t.Snapshot().Codes) != 1 || t.Snapshot().Codes[0].UsedAt.IsZero() {
-				log.Fatal("webview edits did not persist")
+			// Some window systems exit directly on close.
+			if probeErr := errors.Join(exerciseDesktop(d, instanceID, windowsCI), os.RemoveAll(dir)); probeErr != nil {
+				log.Fatal(probeErr)
 			}
-			if windowsCI {
-				if err := verifyWindowsIntegration(d); err != nil {
-					log.Fatal(err)
-				}
-			}
-			log.Print("Closing library to tray")
-			waitUntil(func() bool { return windowVisible(d.main) })
-			d.main.Close()
-			waitUntil(func() bool { return !windowVisible(d.main) })
-			log.Print("Reopening library through a second launch")
-			exe, err := os.Executable()
-			if err != nil {
-				log.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(d.app.Context(), 10*time.Second)
-			defer cancel()
-			if out, err := exec.CommandContext(ctx, exe, "--second-instance", instanceID).CombinedOutput(); err != nil {
-				log.Fatalf("second launch: %v: %s", err, out)
-			}
-			waitUntil(func() bool { return windowVisible(d.main) })
-			log.Print("PASS: native library, used status, settings, update controls, close to tray and single-instance reopen")
-			p := t.Settings()
-			p.CloseToTray = false
-			if err := d.SaveSettings(p); err != nil {
-				log.Fatal(err)
-			}
-			os.RemoveAll(dir)
 			d.main.Close()
 		}()
 	})
-	time.AfterFunc(45*time.Second, func() { log.Fatal("native smoke test timeout") })
-	if err := d.app.Run(); err != nil {
-		log.Fatal(err)
-	}
+	timeout := time.AfterFunc(45*time.Second, func() {
+		log.Fatal(errors.Join(errors.New("native smoke test timeout"), os.RemoveAll(dir)))
+	})
+	defer timeout.Stop()
+	return d.app.Run()
 }
 
-func verifyWindowsIntegration(d *Desktop) error {
-	defer d.startup(false)
-	p := d.tracker.Settings()
-	if enabled, err := d.app.Autostart.IsEnabled(); err != nil || !enabled || !p.StartAtLogin {
-		return fmt.Errorf("first launch registration failed (enabled=%v, error=%v): %s", enabled, err, d.startupError)
+func exerciseDesktop(d *Desktop, instanceID string, windowsCI bool) error {
+	snap := d.tracker.Snapshot()
+	if snap.Settings.Minutes != 45 || !snap.Settings.AutoUpdate || len(snap.Codes) != 1 || snap.Codes[0].UsedAt.IsZero() {
+		return errors.New("webview edits did not persist")
 	}
-	p.StartAtLogin = false
-	if err := d.SaveSettings(p); err != nil {
+	if windowsCI {
+		if err := verifyWindowsIntegration(d); err != nil {
+			return err
+		}
+	}
+	log.Print("Closing library to tray")
+	waitUntil(func() bool { return windowVisible(d.main) })
+	d.main.Close()
+	waitUntil(func() bool { return !windowVisible(d.main) })
+	log.Print("Reopening library through a second launch")
+	exe, err := os.Executable()
+	if err != nil {
 		return err
 	}
-	if enabled, err := d.app.Autostart.IsEnabled(); err != nil || enabled || d.tracker.Settings().StartAtLogin {
-		return fmt.Errorf("startup opt-out failed (enabled=%v, error=%v)", enabled, err)
+	ctx, cancel := context.WithTimeout(d.app.Context(), 10*time.Second)
+	defer cancel()
+	if out, launchErr := exec.CommandContext(ctx, exe, "--second-instance", instanceID).CombinedOutput(); launchErr != nil {
+		return fmt.Errorf("second launch: %w: %s", launchErr, out)
+	}
+	waitUntil(func() bool { return windowVisible(d.main) })
+	log.Print("PASS: native library, used status, settings, update controls, close to tray and single-instance reopen")
+	p := d.tracker.Settings()
+	p.CloseToTray = false
+	return d.SaveSettings(p)
+}
+
+func verifyWindowsIntegration(d *Desktop) (result error) {
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, d.startup(false))
+		}
+	}()
+	p := d.tracker.Settings()
+	enabled, err := d.app.Autostart.IsEnabled()
+	if err != nil {
+		return fmt.Errorf("check first launch registration: %w", err)
+	}
+	if !enabled || !p.StartAtLogin {
+		return fmt.Errorf("first launch registration failed (enabled=%v): %s", enabled, d.startupError)
+	}
+	p.StartAtLogin = false
+	if err = d.SaveSettings(p); err != nil {
+		return err
+	}
+	enabled, err = d.app.Autostart.IsEnabled()
+	if err != nil {
+		return fmt.Errorf("check startup opt-out: %w", err)
+	}
+	if enabled || d.tracker.Settings().StartAtLogin {
+		return errors.New("startup opt-out failed")
 	}
 	log.Print("PASS: Windows startup registration and opt-out")
 	if err := d.CopyCode("genshin:SMOKE01"); err != nil {
@@ -147,7 +171,7 @@ func verifyWindowsIntegration(d *Desktop) error {
 	}
 	log.Print("PASS: Windows clipboard")
 	if err := d.TestNotification(); err != nil {
-		return fmt.Errorf("Windows notification dispatch: %w", err)
+		return fmt.Errorf("dispatch Windows notification: %w", err)
 	}
 	log.Print("PASS: Windows notification dispatch")
 	return nil

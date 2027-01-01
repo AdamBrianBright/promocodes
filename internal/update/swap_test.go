@@ -13,9 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AdamBrianBright/promocodes/internal/release"
 	"github.com/stretchr/testify/require"
 	"github.com/wailsapp/wails/v3/pkg/updater"
+
+	"github.com/AdamBrianBright/promocodes/internal/release"
 )
 
 // The parent test never replaces itself. Only a copy in its temporary
@@ -89,8 +90,8 @@ func TestUpdateSwap(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "swap-fixture"), nil, 0600))
 	run := func(name string, args ...string) {
 		t.Helper()
-		out, err := exec.CommandContext(t.Context(), name, args...).CombinedOutput()
-		require.NoError(t, err, "%s: %s", name, out)
+		out, runErr := exec.CommandContext(t.Context(), name, args...).CombinedOutput()
+		require.NoError(t, runErr, "%s: %s", name, out)
 	}
 	run("go", "build", "-o", newExe, "./testdata/next")
 	if runtime.GOOS == "darwin" {
